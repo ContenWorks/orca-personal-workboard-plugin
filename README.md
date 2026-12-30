@@ -4,7 +4,7 @@
 
 **仅限 macOS · 须配对本地 Node.js 服务 · trusted-worker 以当前用户权限运行。** 请先阅读[权限说明](#环境与安全边界)，再按[配置与安装](#配置与安装)启动后端。单独安装插件不会启动服务。
 
-[下载 v0.3.10 完整源码](https://github.com/ContenWorks/orca-personal-workboard-plugin/archive/refs/tags/v0.3.10.zip) · [MIT](LICENSE) · 发布者 [ContenWorks](https://github.com/ContenWorks)
+[下载 v0.3.10 完整源码](https://github.com/ContenWorks/orca-personal-workboard-plugin/archive/refs/tags/v0.3.10.zip) · [MIT](LICENSE) · 发布者 [ContenWorks](https://github.com/ContenWorks) · [问题与建议](#一起把个人工作看板做得更好)
 
 ![个人工作看板，展示工作区筛选与分页接口回归任务](images/cover.png)
 
@@ -119,3 +119,10 @@ BOARD_CONTROLLED_UPDATE=1 node src/server.mjs
 5. 提醒集成依赖 macOS EventKit 和提醒事项完整访问授权。普通 Node 模式可调用 osascript/JXA，未授权时提醒读取或联动写入可能失败。可选原生应用需要 macOS 14 以上和 Swift 工具链。在后端目录运行 `bash scripts/build-app.sh` 会编译、临时签名并注册本地应用。准备独立的 `Workboard Tasks` 清单。如需应用身份，先停 Node，在同一目录、同一环境先执行 `NODE_BIN="$(node -p 'require("node:fs").realpathSync(process.execPath)')"`，再运行 `BOARD_NODE_BIN="$NODE_BIN" BOARD_WORK_DIR="$PWD" "app/个人工作看板.app/Contents/MacOS/个人工作看板" --run-server`。授权前核对应用身份和清单，仅用合成提醒验证双端回读与撤销。自动启动时需另行核对环境变量和目录，仓库未附个人启动配置。
 
 运行台账位于后端 .run/，插件另有宿主存储。请勿提交数据、凭据、日志、审批指纹、应用包或本机配置。Orca、Node 和 Apple 框架由目标机提供，仓库不分发这些组件。
+
+## 一起把个人工作看板做得更好
+
+如果你在使用过程中遇到问题，或者有更好的想法，欢迎联系我。每一条建议都有机会成为下一个版本的功能。
+
+- 邮箱：[hello.contenworks@gmail.com](mailto:hello.contenworks@gmail.com)
+- GitHub Issues：[ContenWorks/orca-personal-workboard-plugin/issues](https://github.com/ContenWorks/orca-personal-workboard-plugin/issues)
