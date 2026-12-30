@@ -9,6 +9,11 @@ const files = [
   ".gitignore",
   "README.md",
   "LICENSE",
+  "images/cover.png",
+  "images/dispatch.png",
+  "images/overview.png",
+  "images/update.png",
+
   "local-board-backend/native/PersonalWorkBoard.swift",
   "local-board-backend/package.json",
   "local-board-backend/pair.mjs",

@@ -49,7 +49,7 @@ assert.doesNotMatch(readSrc('lib/orca-adapter.mjs'), /child_process|execFile/, '
 const manifest = JSON.parse(readSrc('orca-plugin.json'))
 assert.equal(manifest.manifestVersion, 2)
 assert.equal(manifest.id, 'workboard-live')
-assert.equal(manifest.version, '0.3.7')
+assert.equal(manifest.version, '0.3.8')
 assert.equal(manifest.execution, 'trusted-worker')
 assert.deepEqual(
   manifest.capabilities.map((c) => c.kind).sort(),

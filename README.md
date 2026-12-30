@@ -1,10 +1,22 @@
-# Orca 个人工作看板
+# 个人工作看板 · 协作操作版
 
-macOS 社区插件 · v0.3.7 · [MIT](LICENSE) · Copyright (c) 2026 46542338
+在 Orca 侧栏按工作区查看 Markdown 待办，更新进展和处理人，核对草稿后交给本机 Bot。支持关单补录和撤销任务修改。撤销操作不会收回已发送的消息。
 
-**需要独立启动本地 Node.js 后端。** 下载 [v0.3.7 源码](https://github.com/46542338/orca-personal-workboard-plugin/archive/refs/tags/v0.3.7.zip) 并解压到持久目录。发布根已包含可安装插件，首次使用可直接按下方「配置与安装」操作。
+**仅限 macOS · 须配对本地 Node.js 服务 · trusted-worker 以当前用户权限运行。** 请先阅读[权限说明](#环境与安全边界)，再按[配置与安装](#配置与安装)启动后端。单独安装插件不会启动服务。
 
-插件在 Orca 侧栏展示 Markdown 任务，可核对关联会话、向本机助手派发、编辑「在等」「下一步」、更新处理人、关单和撤销。配套 Node 服务还提供本地 Web 界面与可选的 Apple 提醒事项同步。
+[下载 v0.3.8 完整源码](https://github.com/46542338/orca-personal-workboard-plugin/archive/refs/tags/v0.3.8.zip) · [MIT](LICENSE) · Copyright (c) 2026 46542338
+
+![个人工作看板，展示工作区筛选与分页接口回归任务](images/cover.png)
+
+## 操作示例
+
+以分页接口回归为例，先查看今日待办和等待条件，确认目标会话与草稿，再把测试进展写回任务页。以下图片由插件面板加载合成数据渲染，未实际发送消息。
+
+| [任务总览](images/overview.png) | [发送前确认](images/dispatch.png) | [更新任务](images/update.png) |
+|---|---|---|
+| ![查看任务状态与下一步](images/overview.png) | ![核对本机助手与任务正文](images/dispatch.png) | ![记录进展和等待条件](images/update.png) |
+
+v0.3.8 更新了目录介绍、封面和操作截图，功能与权限保持不变。解压到持久目录后可直接使用发布根，无需自行构建。
 
 ## 环境与安全边界
 

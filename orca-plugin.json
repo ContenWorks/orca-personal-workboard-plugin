@@ -4,8 +4,14 @@
   "license": "MIT",
   "id": "workboard-live",
   "name": "个人工作看板 · 协作操作版",
-  "version": "0.3.7",
-  "description": "macOS 本机工作看板（单一真源最小权限版）：本机 Mac 助手 Home 确权投递与回读、纯任务名称复制、内联在等/下一步编辑与安全撤销、关单补录与案由详情",
+  "version": "0.3.8",
+  "description": "在 Orca 侧栏按工作区查看 Markdown 待办，更新进展、撤销修改，确认草稿后交给本机 Bot。仅限 macOS，需配对本地 Node.js 服务并授予 trusted-worker 权限。",
+  "cover": { "path": "images/cover.png", "alt": "个人工作看板与合成任务示例，展示工作区筛选和接口回归任务" },
+  "screenshots": [
+    { "path": "images/overview.png", "alt": "任务总览，按截止时间和处理人筛选，查看接口回归的等待条件和下一步" },
+    { "path": "images/dispatch.png", "alt": "发送前核对本机 Mac 助手的 Home 会话和可编辑任务草稿" },
+    { "path": "images/update.png", "alt": "更新任务表单，填写回归进展、等待条件和下一步，提交前可先预览" }
+  ],
   "engines": {
     "orca": ">=1.4.326"
   },
