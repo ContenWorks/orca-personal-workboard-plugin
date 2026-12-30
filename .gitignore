@@ -1,0 +1,15 @@
+.DS_Store
+.env*
+*.log
+*.plist
+.run/
+node_modules/
+evidence/
+screenshots/
+plugin/workboard-live/
+local-board-backend/app/
+*.sqlite*
+*.db
+tasks/
+reminder-map.json
+storage.json

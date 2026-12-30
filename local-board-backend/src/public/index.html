@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>个人工作看板</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%23111827'/%3E%3Crect x='3' y='3.5' width='10' height='2' rx='1' fill='%23ffffff'/%3E%3Crect x='3' y='7.5' width='7' height='2' rx='1' fill='%2334D399'/%3E%3Crect x='3' y='11.5' width='5' height='2' rx='1' fill='%2360A5FA'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <main class="board-shell" id="boardShell" aria-label="个人工作看板">
+    <!-- Sticky Header -->
+    <header class="board-header">
+      <div class="header-top">
+        <div class="brand-group">
+          <h1 class="brand-title">个人工作看板</h1>
+          <span class="live-pill" id="livePill">加载中</span>
+        </div>
+        <div class="header-actions">
+          <span class="updated-stamp" id="lastRefreshText">--:--</span>
+          <button class="icon-btn" id="btnAutoRefresh" title="自动刷新开关（45秒）" aria-label="切换自动刷新">
+            <span class="auto-dot" id="autoDot"></span>
+          </button>
+          <button class="icon-btn" id="btnManualRefresh" title="立即刷新全部数据源" aria-label="立即刷新">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+          </button>
+          <button class="icon-btn" id="btnSearchToggle" title="搜索任务、处理人或会话" aria-label="搜索">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+          </button>
+          <button class="icon-btn" id="btnThemeToggle" title="切换浅色/深色主题" aria-label="切换主题">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Source Health Strip -->
+      <div class="health-strip" id="healthStrip">
+        <div class="health-items" id="healthItems"></div>
+        <button class="diag-toggle" id="btnDiagToggle" aria-expanded="false">诊断 ▾</button>
+      </div>
+
+      <!-- Expandable Per-Source & Identity Diagnostics Drawer -->
+      <section class="diag-panel" id="diagPanel" aria-label="数据源与应用身份诊断"></section>
+    </header>
+
+    <!-- KPI & Strict Accounting Block -->
+    <section class="kpi-block" aria-label="任务口径总览">
+      <div class="kpi-top">
+        <div class="kpi-total">
+          <span class="kpi-total-label">未完成</span>
+          <span class="kpi-total-num" id="kpiTotal">--</span>
+        </div>
+        <div class="kpi-breakdown" id="kpiBreakdown"></div>
+      </div>
+      <div class="kpi-note" id="kpiNote"></div>
+      <div class="quick-pills" id="quickPills"></div>
+    </section>
+
+    <!-- Tabs & Filters -->
+    <section class="nav-wrap" aria-label="视角与筛选">
+      <nav class="tab-grid" id="tabGrid" role="tablist"></nav>
+
+      <div class="filter-row">
+        <select class="filter-select" id="projectFilter" aria-label="按项目筛选"></select>
+        <select class="filter-select" id="dueFilter" aria-label="按期限筛选"></select>
+        <button class="mini-action-btn filter-expand-btn" id="btnExpandToggle">展开首项</button>
+      </div>
+
+      <div class="search-box-wrap" id="searchBoxWrap">
+        <input type="text" class="search-input" id="searchInput" placeholder="搜索任务标题、处理人、进展、智能体..." />
+        <button class="search-clear" id="btnSearchClear" aria-label="清空搜索">✕</button>
+      </div>
+
+      <div class="active-filters-bar" id="activeFiltersBar">
+        <span id="activeFiltersText"></span>
+        <button class="clear-filter-btn" id="btnClearFilters">清除筛选</button>
+      </div>
+    </section>
+
+    <!-- Degradation & Context Banners -->
+    <div id="bannerSlot"></div>
+
+    <!-- Main List -->
+    <section class="list-area" id="taskList" aria-label="工作清单"></section>
+
+    <!-- Footer -->
+    <footer class="board-footer">
+      <span id="footerSourceNote">个人工作看板 · 确认后写入 · 无静默同步/删除</span>
+      <span id="footerCount">--</span>
+    </footer>
+  </main>
+
+  <!-- Explicit Preview & Confirm Bottom Sheet (required before ANY write) -->
+  <div class="sheet-backdrop" id="previewBackdrop" role="dialog" aria-modal="true" aria-labelledby="previewTitle">
+    <div class="sheet-dialog">
+      <div class="sheet-head">
+        <div class="sheet-title" id="previewTitle">确认变更预览</div>
+        <button class="icon-btn" id="btnPreviewClose" aria-label="关闭预览">✕</button>
+      </div>
+      <div class="sheet-desc" id="previewDesc"></div>
+      <div class="preview-list" id="previewList"></div>
+      <div class="sheet-foot">
+        <button class="action-btn" id="btnPreviewCancel">取消</button>
+        <button class="action-btn primary" id="btnPreviewConfirm">确认应用</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Explicit Send-to-Mac-Home Preview & Confirm Sheet (never creates chats, never bypasses main Bot) -->
+  <div class="sheet-backdrop" id="startTaskBackdrop" role="dialog" aria-modal="true" aria-labelledby="startTaskTitle">
+    <div class="sheet-dialog">
+      <div class="sheet-head">
+        <div class="sheet-title" id="startTaskTitle">发送给 Mac 助手 · 确认预览</div>
+        <button class="icon-btn" id="btnStartTaskClose" aria-label="关闭发送预览">✕</button>
+      </div>
+      <div class="sheet-desc" id="startTaskDesc"></div>
+      <div class="start-task-body" id="startTaskBody"></div>
+      <div class="sheet-foot start-task-foot" id="startTaskFoot"></div>
+    </div>
+  </div>
+
+  <!-- Lightweight Closeout / Post-Completion Backfill Bottom Sheet -->
+  <div class="sheet-backdrop" id="closeoutBackdrop" role="dialog" aria-modal="true" aria-labelledby="closeoutTitle">
+    <div class="sheet-dialog">
+      <div class="sheet-head">
+        <div class="sheet-title" id="closeoutTitle">关单并补录依据</div>
+        <button class="icon-btn" id="btnCloseoutClose" aria-label="关闭关单补录">✕</button>
+      </div>
+      <div class="sheet-desc" id="closeoutDesc"></div>
+      <div class="closeout-body" id="closeoutBody"></div>
+      <div class="sheet-foot closeout-foot" id="closeoutFoot"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/app.js" defer></script>
+</body>
+</html>

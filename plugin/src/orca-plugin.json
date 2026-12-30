@@ -1,0 +1,33 @@
+{
+  "manifestVersion": 2,
+  "publisher": "46542338",
+  "license": "MIT",
+  "id": "workboard-live",
+  "name": "个人工作看板 · 协作操作版",
+  "version": "0.3.7",
+  "description": "macOS 本机工作看板（单一真源最小权限版）：本机 Mac 助手 Home 确权投递与回读、纯任务名称复制、内联在等/下一步编辑与安全撤销、关单补录与案由详情",
+  "engines": {
+    "orca": ">=1.4.326"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "worker.mjs",
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "workspace:write" },
+    { "kind": "agent:read" },
+    { "kind": "storage:own" }
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "workboard-live",
+        "title": "个人工作看板",
+        "icon": "blocks",
+        "ui": "html",
+        "whenHidden": "keep",
+        "entry": "panel/index.html"
+      }
+    ]
+  }
+}

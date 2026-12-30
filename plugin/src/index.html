@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>个人工作看板</title>
+<style>@style</style></head>
+<body>
+<header><h1>个人工作看板</h1><span id="source">加载中</span><button id="reload" type="button">刷新</button></header>
+<p class="hint">单一真源最小权限版 0.3.7 · 本机 Mac 助手 Home 确权投递与严格回读、纯任务名称复制、内联在等/下一步编辑与安全撤销、关单补录与案由详情。</p>
+<div class="tools"><label for="workspace">工作区</label><select id="workspace" disabled><option value="">全局 · 全部任务</option></select><button id="reset" type="button">重置</button></div>
+<div class="search-row"><input id="search" type="text" placeholder="搜索标题、案由、进展、处理人或文件…" aria-label="搜索任务"><button id="search-clear" type="button" hidden>清空</button></div>
+<div id="selection" aria-live="polite"></div>
+<div role="status" id="notice"></div>
+<section id="recovery-bar" class="recovery-bar" hidden aria-live="polite"></section>
+<section id="board" hidden>
+<div id="overview"><div id="total"></div><nav aria-label="期限和状态"></nav></div>
+<div id="views" role="group" aria-label="视角"></div>
+<div class="tools"><strong id="heading"></strong><button id="clear" type="button">清除筛选</button></div>
+<main></main>
+</section>
+<section id="sheet" class="sheet-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+<div class="sheet">
+<div class="sheet-head"><strong id="sheet-title"></strong><button id="sheet-close" type="button">关闭</button></div>
+<div id="sheet-body"></div>
+</div>
+</section>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<template id="card-tpl"><article>
+<div class="meta"><span class="project"></span><span class="match" hidden>所选工作区</span><span class="due"></span></div>
+<div class="card-title-row"><h2 class="card-title-text"></h2><button type="button" class="icon-btn copy-title" data-copy-title aria-label="复制任务名称" title="复制任务名称"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="8" y="8" width="13" height="13" rx="2"></rect><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"></path></svg></button></div>
+<div class="flags"></div>
+<dl><dt>状态</dt><dd class="dd-state"></dd><dt>在等</dt><dd class="dd-waiting"></dd><dt class="dt-next">下一步</dt><dd class="dd-next"></dd></dl>
+<div class="card-brief" hidden></div>
+<div class="closeout-box" hidden></div>
+<div class="session-box" hidden></div>
+<div class="dispatch-box" hidden></div>
+<div class="card-actions">
+<button type="button" class="btn-details" aria-expanded="false">详情 ▾</button>
+<button type="button" class="btn-closeout" hidden>完成…</button>
+<button type="button" class="btn-backfill" hidden>补录说明</button>
+<button type="button" class="btn-reopen" hidden>重新打开</button>
+<button type="button" class="btn-open" hidden>打开关联会话</button>
+<button type="button" class="btn-dispatch">发送 Mac 助手</button>
+<button type="button" class="btn-edit">更新任务</button>
+</div>
+<div class="card-details" hidden></div>
+<div class="card-receipt" hidden></div>
+<footer></footer></article></template>
+<script>@script</script></body></html>
