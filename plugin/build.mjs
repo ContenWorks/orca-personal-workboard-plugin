@@ -50,7 +50,7 @@ const manifest = JSON.parse(readSrc('orca-plugin.json'))
 assert.equal(manifest.manifestVersion, 2)
 assert.equal(manifest.id, 'workboard-live')
 assert.equal(Object.hasOwn(manifest, 'publisher'), false, 'Use the source-derived Orca publisher')
-assert.equal(manifest.version, '0.3.9')
+assert.equal(manifest.version, '0.3.10')
 assert.equal(manifest.execution, 'trusted-worker')
 assert.deepEqual(
   manifest.capabilities.map((c) => c.kind).sort(),

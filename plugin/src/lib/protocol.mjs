@@ -1,7 +1,29 @@
 import { createHash, randomBytes } from 'node:crypto'
 
-export const PLUGIN_VERSION = '0.3.9'
+export const PLUGIN_VERSION = '0.3.10'
 export const SCHEMA_VERSION = 2
+
+export const BOARD_DIAGNOSTIC_REASONS = Object.freeze([
+  'platform_unsupported',
+  'pair_missing',
+  'pair_unsafe_permissions',
+  'pair_invalid',
+  'pair_target_missing',
+  'server_hash_mismatch',
+  'node_mismatch',
+  'service_not_running',
+  'port_occupied_other',
+  'wrong_backend_dir',
+  'wrong_node_process',
+  'wrong_process_command',
+  'health_identity_mismatch',
+  'socket_identity_mismatch',
+  'connection_interrupted',
+  'vault_missing',
+  'vault_permission_denied',
+  'source_invalid',
+  'read_busy'
+])
 
 export const ALLOWED_RPC_METHODS = Object.freeze([
   'board.read',

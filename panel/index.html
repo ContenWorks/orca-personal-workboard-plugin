@@ -155,15 +155,38 @@ button.is-unavailable{opacity:.68;border-style:dashed}
 .date-row label{display:inline;margin:0;font-size:12px;color:var(--quiet)}
 .date-row input[type=date]{width:auto;max-width:100%}
 .guard-box{border:1px solid var(--gold);border-radius:8px;padding:8px;margin:8px 0;background:color-mix(in srgb,var(--gold) 8%,var(--card));font-size:12px}
-@media(max-width:379px){nav{grid-template-columns:repeat(2,1fr)}.detail-grid,.conflict-compare{grid-template-columns:1fr}body{padding:9px}.sheet-backdrop{padding:6px}.sheet{max-height:calc(100vh - 12px)}}
+.setup-guide{background:var(--card);border:1px solid var(--line);border-radius:11px;padding:12px;margin-bottom:10px;font-size:12px}
+.setup-guide.is-warn{border-color:color-mix(in srgb,var(--gold) 70%,var(--line))}
+.setup-guide.is-danger{border-color:color-mix(in srgb,var(--red) 70%,var(--line))}
+.setup-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+.setup-title{font-size:13.5px;font-weight:700;color:var(--ink)}
+.setup-summary{margin:0 0 9px;color:var(--ink);line-height:1.5}
+.setup-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:8px 0 10px}
+.setup-step{border:1px solid var(--line);border-radius:8px;padding:6px 7px;background:color-mix(in srgb,var(--bg) 60%,var(--card))}
+.setup-step.is-ok{border-color:color-mix(in srgb,var(--green) 60%,var(--line))}
+.setup-step.is-fail{border-color:color-mix(in srgb,var(--red) 60%,var(--line))}
+.setup-step-label{font-size:11px;color:var(--quiet);margin-bottom:2px}
+.setup-step-val{font-size:11.5px;font-weight:600;color:var(--ink)}
+.setup-step.is-ok .setup-step-val{color:var(--green)}
+.setup-step.is-fail .setup-step-val{color:var(--red)}
+.setup-cmd-block{border:1px solid var(--line);border-radius:8px;padding:7px 8px;margin:7px 0;background:color-mix(in srgb,var(--bg) 65%,var(--card))}
+.setup-cmd-head{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:5px;font-size:11.5px;color:var(--quiet)}
+.setup-cmd-head button{font-size:11px;padding:2px 7px}
+.setup-cmd-pre{margin:0;padding:6px 7px;border-radius:6px;background:var(--card);border:1px solid var(--line);font:11.5px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-all;user-select:all}
+.setup-note{margin:8px 0 0;padding:6px 8px;border-left:2px solid var(--blue);background:color-mix(in srgb,var(--bg) 55%,var(--card));border-radius:0 6px 6px 0;color:var(--quiet);font-size:11.5px;line-height:1.45}
+.setup-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:10px}
+.empty-state-box{background:var(--card);border:1px dashed var(--line);border-radius:10px;padding:12px;font-size:12px;color:var(--quiet);line-height:1.55}
+.empty-state-box strong{display:block;color:var(--ink);margin-bottom:4px;font-size:13px}
+@media(max-width:379px){nav{grid-template-columns:repeat(2,1fr)}.detail-grid,.conflict-compare,.setup-steps{grid-template-columns:1fr}body{padding:9px}.sheet-backdrop{padding:6px}.sheet{max-height:calc(100vh - 12px)}}
 </style></head>
 <body>
 <header><h1>个人工作看板</h1><span id="source">加载中</span><button id="reload" type="button">刷新</button></header>
-<p class="hint">0.3.9 · 按工作区查看任务，更新进展或将草稿发给本机助手。</p>
+<p class="hint">0.3.10 · 按工作区查看任务，更新进展或将草稿发给本机助手。</p>
 <div class="tools"><label for="workspace">工作区</label><select id="workspace" disabled><option value="">全局 · 全部任务</option></select><button id="reset" type="button">重置</button></div>
 <div class="search-row"><input id="search" type="text" placeholder="搜索标题、案由、进展、处理人或文件…" aria-label="搜索任务"><button id="search-clear" type="button" hidden>清空</button></div>
 <div id="selection" aria-live="polite"></div>
 <div role="status" id="notice"></div>
+<section id="setup-guide" class="setup-guide" hidden aria-live="polite"></section>
 <section id="recovery-bar" class="recovery-bar" hidden aria-live="polite"></section>
 <section id="board" hidden>
 <div id="overview"><div id="total"></div><nav aria-label="期限和状态"></nav></div>
@@ -236,6 +259,9 @@ let searchQuery = ''
 let data = null
 let loading = false
 let caps = null
+let lastErrorCode = null
+let lastDiagnostic = null
+let hadConnectionFailure = false
 let lastSheetTrigger = null
 let activeSheetCloseGuard = null
 let toastTimer = null
@@ -2798,11 +2824,422 @@ function buildCard(row) {
   return cardEl
 }
 
+function buildDiagnosticGuide(errCode, diag) {
+  const reason = diag && typeof diag.reason === 'string' ? diag.reason : ''
+  const ver = (diag && diag.pluginVersion) || '0.3.10'
+  const hashShort = (diag && diag.serverHashShort) || '1b9e1deb…44a10d'
+  const port = (diag && Number.isInteger(diag.port) && diag.port > 0) ? diag.port : 4318
+  const healthCmd = `curl -fsS http://127.0.0.1:${port}/api/health`
+  const cloneAndRunCmd =
+    `git clone --depth 1 --branch v${ver} https://github.com/ContenWorks/orca-personal-workboard-plugin.git ~/work/workboard-backend && ` +
+    'cd ~/work/workboard-backend/local-board-backend && node pair.mjs --init-sample && node src/server.mjs'
+  const localDirRunCmd = 'cd <后端目录>/local-board-backend && node pair.mjs --init-sample && node src/server.mjs'
+  const repairPairCmd = 'cd <后端目录>/local-board-backend && node pair.mjs && node src/server.mjs'
+
+  switch (reason) {
+    case 'pair_missing':
+      return {
+        tone: 'warn',
+        badge: '首次配置 · 未配对',
+        sourceLabel: '待配对',
+        notice: '首次安装尚未完成本地配对：请按下方最短步骤配对并启动本地看板服务后点击重试。',
+        title: '尚未完成本地后端配对（首次配置）',
+        summary:
+          '插件已加载，但未找到当前用户的 ~/.workboard-live/pair.json。为保障安全，插件不会自动启动未确认程序；请在终端执行最短配对并启动本地服务，完成后点下方「重新检测并连接」。',
+        commands: [
+          { label: '方式 A · 干净 Git 安装（尚未准备持久后端目录 · 最短可执行）', cmd: cloneAndRunCmd },
+          { label: '方式 B · 已有本地源码或发布目录（最短 1 行）', cmd: localDirRunCmd }
+        ],
+        note:
+          '请勿在 Orca 插件安装目录内直接运行后端。--init-sample 仅在 ~/work/WorkboardVault/tasks 不存在或为空时写入 1 条示例「本人」任务，绝不覆盖旧配置或已有任务；如需使用其他任务目录，可在启动前加 BOARD_VAULT_DIR=/你的目录。',
+        healthCmd
+      }
+    case 'service_not_running':
+      return {
+        tone: 'warn',
+        badge: '服务未启动',
+        sourceLabel: '服务未启动',
+        notice: `已完成配对且指纹通过，仅 127.0.0.1:${port} 本地服务未启动；请手动启动后端后点击重试。`,
+        title: '配对与指纹均已通过，仅本地看板服务未运行',
+        summary:
+          `检测到 ~/.workboard-live/pair.json 有效且后端指纹（${hashShort}）匹配，当前仅 127.0.0.1:${port} 无监听。插件不会自动拉起未确认进程，请在已配对目录启动服务后重试。`,
+        commands: [
+          { label: '在已配对的 local-board-backend 目录直接启动（无需重配对）', cmd: 'node src/server.mjs' },
+          { label: '如需开启全字段受控写回（可选）', cmd: 'BOARD_CONTROLLED_UPDATE=1 node src/server.mjs' }
+        ],
+        note: `终端出现 listening on http://127.0.0.1:${port}/ 后，直接点击下方「重新检测并连接」即可恢复。`,
+        healthCmd
+      }
+    case 'server_hash_mismatch':
+      return {
+        tone: 'danger',
+        badge: '指纹不匹配',
+        sourceLabel: '指纹不匹配',
+        notice: `安全拦截：已配对后端 src/server.mjs 指纹与插件 v${ver}（期望 ${hashShort}）不匹配。`,
+        title: `已配对后端指纹与插件 v${ver} 不一致`,
+        summary:
+          `已配对目录的 src/server.mjs 未通过固定 SHA-256 指纹校验（期望 ${hashShort}），或文件权限/软链接不合要求。常见于插件与后端版本不配套，插件不会降低指纹校验。`,
+        commands: [
+          { label: '在匹配版本的 local-board-backend 目录重新配对并启动（保留旧任务与 .run 台账）', cmd: repairPairCmd }
+        ],
+        note: '如仅为文件权限问题，请确认 src/server.mjs 归当前用户所有且不可由组/其他用户写入（chmod go-w）。',
+        healthCmd
+      }
+    case 'pair_target_missing':
+      return {
+        tone: 'warn',
+        badge: '配对路径失效',
+        sourceLabel: '路径失效',
+        notice: '已配对的后端目录或 Node 路径不存在（可能已移动或删除），请重新配对。',
+        title: '旧配对指向的后端目录或 Node 路径已失效',
+        summary:
+          '~/.workboard-live/pair.json 仍然存在，但记录的后端目录或 Node 可执行文件已找不到了。在新位置重跑配对即可恢复，不会影响既有任务库。',
+        commands: [{ label: '进入当前后端目录重新配对并启动', cmd: repairPairCmd }],
+        note: '如迁移后端目录，请先保留原 .run/ 台账后再在新目录执行 node pair.mjs。',
+        healthCmd
+      }
+    case 'node_mismatch':
+      return {
+        tone: 'warn',
+        badge: 'Node 指纹变化',
+        sourceLabel: 'Node 不匹配',
+        notice: '已配对的 Node 指纹或权限已变化，请用当前 Node 重跑配对并重启后端。',
+        title: '已配对的 Node 二进制指纹或权限不符合要求',
+        summary:
+          '常见于升级了本机 Node.js，或二进制权限不合规（须为真实 /bin/node 路径、归当前用户或 root 所有且不可由组/其他用户写入）。',
+        commands: [{ label: '使用当前 Node 更新配对并启动后端', cmd: repairPairCmd }],
+        note: '更新配对仅刷新 ~/.workboard-live/pair.json，不改动既有任务或历史台账。',
+        healthCmd
+      }
+    case 'pair_unsafe_permissions':
+      return {
+        tone: 'danger',
+        badge: '配对权限不安全',
+        sourceLabel: '权限异常',
+        notice: '安全拦截：~/.workboard-live 或 pair.json 的权限/软链接不符合 0700/0600 私有要求。',
+        title: '配对目录或 pair.json 权限不符合安全要求',
+        summary:
+          '~/.workboard-live 必须为当前用户私有真实目录（0700），pair.json 必须为普通文件（0600，非软链接）。安全校验已拒绝读取不安全配置。',
+        commands: [
+          {
+            label: '收紧权限并安全重建配对文件',
+            cmd: 'chmod 700 ~/.workboard-live && rm -f ~/.workboard-live/pair.json && cd <后端目录>/local-board-backend && node pair.mjs'
+          }
+        ],
+        note: '重建 pair.json 不会修改任务库或 .run/ 台账。',
+        healthCmd
+      }
+    case 'pair_invalid':
+      return {
+        tone: 'danger',
+        badge: '配对文件损坏',
+        sourceLabel: '配对损坏',
+        notice: '~/.workboard-live/pair.json 内容无效或字段缺失，请重跑 node pair.mjs 重建。',
+        title: '~/.workboard-live/pair.json 格式无效',
+        summary: '配对文件 JSON 无法解析或缺少合法的 boardDir / nodeBin / nodeHash 字段。',
+        commands: [{ label: '原子重建配对文件并启动服务', cmd: repairPairCmd }],
+        note: '重跑 node pair.mjs 会安全替换损坏文件，不改动任务数据。',
+        healthCmd
+      }
+    case 'port_occupied_other':
+      return {
+        tone: 'danger',
+        badge: '端口冲突 / 错误身份',
+        sourceLabel: '端口冲突',
+        notice: `安全拦截：端口 ${port} 被其他非看板进程占用（或非本机回环/当前用户监听）。`,
+        title: `端口 127.0.0.1:${port} 被非受信任进程占用`,
+        summary:
+          `检测到端口 ${port} 上监听的不是当前用户的 127.0.0.1 Node 看板进程。为防止连入错误服务，已阻断全部读写请求。`,
+        commands: [
+          { label: `只读排查占用 ${port} 端口的进程`, cmd: `lsof -nP -iTCP:${port} -sTCP:LISTEN` }
+        ],
+        note: '请停掉占用端口的非看板进程，再在已配对目录运行 node src/server.mjs 后重试。',
+        healthCmd
+      }
+    case 'wrong_backend_dir':
+      return {
+        tone: 'danger',
+        badge: '错误身份 · 目录不符',
+        sourceLabel: '目录不符',
+        notice: `安全拦截：端口 ${port} 运行的是其他目录的后端，与 ~/.workboard-live/pair.json 不一致。`,
+        title: `端口 ${port} 运行的后端目录与配对记录不一致`,
+        summary:
+          '当前监听进程的运行目录与配对文件绑定的目录不同，已拒绝连接以避免误写旧副本或测试副本。',
+        commands: [
+          { label: '如需切换到该目录，请在目标目录重跑配对', cmd: 'cd <目标后端目录>/local-board-backend && node pair.mjs' }
+        ],
+        note: '若要继续使用原配对目录，请停止端口上的旧进程并回到原配对目录运行 node src/server.mjs。',
+        healthCmd
+      }
+    case 'wrong_node_process':
+      return {
+        tone: 'danger',
+        badge: '错误身份 · Node 不符',
+        sourceLabel: 'Node 不符',
+        notice: `安全拦截：端口 ${port} 服务使用的 Node 可执行文件与已配对 Node 不一致。`,
+        title: `端口 ${port} 服务的 Node 程序与已配对记录不符`,
+        summary:
+          '监听进程实际加载的 Node 二进制路径与 ~/.workboard-live/pair.json 中的 nodeBin 不一致，已拒绝连接。',
+        commands: [{ label: '用当前 Node 重新配对并重启后端', cmd: repairPairCmd }],
+        note: '或改用配对时同一个 Node 启动后端服务后点击重试。',
+        healthCmd
+      }
+    case 'wrong_process_command':
+      return {
+        tone: 'danger',
+        badge: '错误身份 · 参数异常',
+        sourceLabel: '参数异常',
+        notice: `安全拦截：端口 ${port} 上 Node 进程的启动参数不在安全白名单内。`,
+        title: `端口 ${port} 进程启动参数未通过白名单校验`,
+        summary:
+          '仅允许直接运行已配对目录的 src/server.mjs，拒绝附加额外 Node 参数（如 --import / -r / -e / --inspect）或非预期脚本。',
+        commands: [{ label: '停止异常进程后按标准方式启动', cmd: 'cd <后端目录>/local-board-backend && node src/server.mjs' }],
+        note: '请确认未注入未授权脚本后再点击「重新检测并连接」。',
+        healthCmd
+      }
+    case 'health_identity_mismatch':
+    case 'socket_identity_mismatch':
+      return {
+        tone: 'danger',
+        badge: '身份核验未通过',
+        sourceLabel: '身份异常',
+        notice: `端口 ${port} 服务未通过 /api/health 或回环连接身份核验，已拒绝读取。`,
+        title: '本地服务健康检查或连接核验失败',
+        summary:
+          `端口 ${port} 进程的 /api/health 响应未通过 PID、应用名、绑定地址或身份模式（node/app）核验，或连接在核验期间中断。`,
+        commands: [{ label: '检查本地服务健康响应', cmd: healthCmd }],
+        note: '确认返回 ok:true 且 appName 为「个人工作看板」后点击重试。',
+        healthCmd
+      }
+    case 'vault_missing':
+      return {
+        tone: 'warn',
+        badge: '服务已通 · 缺任务目录',
+        sourceLabel: '缺任务目录',
+        notice: '本地服务与身份核验已通过，但未找到任务目录（默认 ~/work/WorkboardVault/tasks）。',
+        title: '服务已连接，但尚未初始化任务目录',
+        summary:
+          '配对、指纹与 127.0.0.1 服务均已验证通过，但后端配置的任务库尚未创建 tasks 目录。可初始化 1 条示例「本人」任务，或指向您的既有任务库。',
+        commands: [
+          {
+            label: '初始化默认示例「本人」任务（不覆盖任何已有文件）',
+            cmd: 'cd <后端目录>/local-board-backend && node pair.mjs --init-sample'
+          },
+          {
+            label: '或指向既有任务库重启后端',
+            cmd: 'BOARD_VAULT_DIR=/你的任务库目录 node src/server.mjs'
+          }
+        ],
+        note: '若使用默认 ~/work/WorkboardVault，执行 --init-sample 后无需重启后端，直接点下方「重新检测并连接」即可显示本人任务。',
+        healthCmd
+      }
+    case 'vault_permission_denied':
+      return {
+        tone: 'danger',
+        badge: '任务目录无权限',
+        sourceLabel: '目录无权限',
+        notice: '本地服务已连接，但后端无权限读取任务目录，请检查目录权限后重试。',
+        title: '无权限读取任务库目录',
+        summary: '后端服务读取任务 Markdown 目录时被系统拒绝（EACCES/EPERM）。请检查文件夹权限及 macOS 隐私授权。',
+        commands: [],
+        note: '修复目录权限后点击「重新检测并连接」。',
+        healthCmd
+      }
+    case 'connection_interrupted':
+      return {
+        tone: 'warn',
+        badge: '连接中断',
+        sourceLabel: '连接中断',
+        notice: '已通过身份核验，但读取看板数据时连接中断或响应超限，请确认后端正常后重试。',
+        title: '读取看板数据时连接中断',
+        summary: '身份核验已通过，但在读取 /api/board 时连接断开或响应不符合限制。',
+        commands: [{ label: '核对本地服务状态', cmd: healthCmd }],
+        note: '确认后端终端仍在运行且未报错后点击「重新检测并连接」。',
+        healthCmd
+      }
+    case 'platform_unsupported':
+      return {
+        tone: 'danger',
+        badge: '系统不支持',
+        sourceLabel: '仅限 macOS',
+        notice: '当前环境非 macOS，插件本地进程身份核验仅支持 macOS。',
+        title: '仅支持 macOS 运行环境',
+        summary: '本插件依赖 macOS 原生工具核验本地回环服务身份，当前平台无法连接。',
+        commands: [],
+        note: '',
+        healthCmd: ''
+      }
+    case 'read_busy':
+      return {
+        tone: 'info',
+        badge: '读取忙',
+        sourceLabel: '读取忙',
+        notice: '上一次看板读取尚未结束，请稍候片刻再点击重试。',
+        title: '看板正在读取中',
+        summary: '检测到并发读取请求已避让，请等待 1~2 秒后点击「重新检测并连接」。',
+        commands: [],
+        note: '',
+        healthCmd: ''
+      }
+    default:
+      return {
+        tone: errCode === 'offline' || errCode === 'source' ? 'warn' : 'danger',
+        badge: errCode === 'source' ? '任务源异常' : errCode === 'offline' ? '连接中断' : '核验失败',
+        sourceLabel: '不可用',
+        notice: errors[errCode] || '无法读取，请检查本机服务或插件权限后刷新重试。',
+        title: errCode === 'source' ? '任务源不可用或数据格式不符' : '本地看板连接未就绪',
+        summary: errors[errCode] || '无法连接到本机看板服务，请核对配对文件、版本指纹与后端进程后点击重试。',
+        commands: [{ label: '最短配对并启动本地后端', cmd: localDirRunCmd }],
+        note: '插件不会自动启动未确认程序，也不会覆盖您的既有任务库或配置。',
+        healthCmd
+      }
+  }
+}
+
+function renderSetupGuide() {
+  const box = $('#setup-guide')
+  if (!box) return
+  if (data || !lastErrorCode) {
+    box.hidden = true
+    box.replaceChildren()
+    return
+  }
+  const guide = buildDiagnosticGuide(lastErrorCode, lastDiagnostic)
+  const diag = lastDiagnostic
+  box.hidden = false
+  box.className = `setup-guide is-${guide.tone}`
+
+  const stepNodes = []
+  if (diag && typeof diag === 'object') {
+    const stepItems = [
+      {
+        label: '1. 配对配置',
+        cls: !diag.pairChecked ? '' : diag.pairValid ? 'is-ok' : 'is-fail',
+        val: !diag.pairChecked ? '未检查' : diag.pairValid ? '✓ 已通过' : '✗ 未就绪'
+      },
+      {
+        label: `2. 版本指纹 (${diag.serverHashShort || ''})`,
+        cls: !diag.fingerprintChecked ? '' : diag.fingerprintValid ? 'is-ok' : 'is-fail',
+        val: !diag.fingerprintChecked ? '待配对后核验' : diag.fingerprintValid ? '✓ 一致' : '✗ 不匹配'
+      },
+      {
+        label: `3. 本地服务 (127.0.0.1:${diag.port || 4318})`,
+        cls: !diag.fingerprintValid || diag.reason === 'read_busy' ? '' : diag.serviceReachable ? 'is-ok' : 'is-fail',
+        val: !diag.fingerprintValid
+          ? '待指纹通过后连接'
+          : diag.reason === 'read_busy'
+            ? '读取中·请稍候'
+            : diag.serviceReachable
+              ? '✓ 已验证'
+              : diag.reason === 'service_not_running'
+                ? '✗ 未启动'
+                : '✗ 身份不符'
+      }
+    ]
+    for (const s of stepItems) {
+      stepNodes.push(
+        el('div', { className: `setup-step ${s.cls}`.trim() }, [
+          el('div', { className: 'setup-step-label', text: s.label }),
+          el('div', { className: 'setup-step-val', text: s.val })
+        ])
+      )
+    }
+  }
+
+  const cmdNodes = (guide.commands || []).map((item, idx) => {
+    const preEl = el('pre', { className: 'setup-cmd-pre', id: `setup-cmd-${idx}` }, [
+      el('code', { text: item.cmd })
+    ])
+    const copyBtn = el('button', {
+      type: 'button',
+      className: 'setup-copy-btn',
+      text: '复制命令',
+      onclick: () =>
+        void copyPureText(item.cmd, {
+          successMsg: '已复制可执行终端命令',
+          failMsg: '复制失败，请手动选中命令复制',
+          fallbackEl: preEl
+        })
+    })
+    return el('div', { className: 'setup-cmd-block' }, [
+      el('div', { className: 'setup-cmd-head' }, [el('span', { text: item.label }), copyBtn]),
+      preEl
+    ])
+  })
+
+  const actionBtns = []
+  if (!diag || diag.retryable !== false) {
+    actionBtns.push(
+      el('button', {
+        type: 'button',
+        id: 'setup-retry',
+        className: 'primary',
+        disabled: loading,
+        text: loading ? '正在重新检测…' : '重新检测并连接',
+        onclick: () => void refresh(true)
+      })
+    )
+  }
+  let healthFallbackBox = null
+  if (guide.healthCmd && !(guide.commands || []).some((c) => c.cmd === guide.healthCmd)) {
+    const healthPreEl = el('pre', { className: 'setup-cmd-pre', id: 'setup-health-cmd' }, [
+      el('code', { text: guide.healthCmd })
+    ])
+    healthFallbackBox = el('div', { className: 'setup-cmd-block', id: 'setup-health-fallback', hidden: true }, [
+      el('div', { className: 'setup-cmd-head' }, [el('span', { text: '健康自检命令（请手动复制）' })]),
+      healthPreEl
+    ])
+    actionBtns.push(
+      el('button', {
+        type: 'button',
+        id: 'setup-copy-health',
+        text: '复制健康自检命令',
+        onclick: async () => {
+          const ok = await copyPureText(guide.healthCmd, {
+            successMsg: '已复制健康自检命令',
+            failMsg: `复制失败，请手动复制健康自检命令：${guide.healthCmd}`,
+            fallbackEl: healthPreEl
+          })
+          if (!ok && healthFallbackBox) {
+            healthFallbackBox.hidden = false
+            try {
+              const selection = window.getSelection()
+              if (selection && healthPreEl.isConnected) {
+                selection.selectAllChildren(healthPreEl)
+              }
+            } catch {
+              // ignore selection errors
+            }
+          }
+        }
+      })
+    )
+  }
+
+  const badgeCls = guide.tone === 'danger' ? 'badge danger' : guide.tone === 'warn' ? 'badge warn' : 'badge info'
+  box.replaceChildren(
+    ...[
+      el('div', { className: 'setup-head' }, [
+        el('strong', { className: 'setup-title', text: guide.title }),
+        el('span', { className: badgeCls, text: guide.badge })
+      ]),
+      el('p', { className: 'setup-summary', text: guide.summary }),
+      stepNodes.length ? el('div', { className: 'setup-steps' }, stepNodes) : null,
+      ...cmdNodes,
+      healthFallbackBox,
+      guide.note ? el('div', { className: 'setup-note', text: guide.note }) : null,
+      actionBtns.length ? el('div', { className: 'setup-actions' }, actionBtns) : null
+    ].filter(Boolean)
+  )
+}
+
 function render() {
+  renderSetupGuide()
   $('#board').hidden = !data
   const mainEl = $('main')
   mainEl.replaceChildren()
   if (!data) {
+    $('#selection').textContent = ''
     $('#recovery-bar').hidden = true
     return
   }
@@ -2830,11 +3267,38 @@ function render() {
   $('#heading').textContent = [views[view], filters[filter], searchTag, String(list.length)].filter(Boolean).join(' · ')
   mainEl.append(...list.map(buildCard))
   if (!list.length) {
-    mainEl.textContent = !data.rows.length
-      ? '暂无任务记录。'
-      : !scope.length
+    if (!data.rows.length) {
+      const sampleCmd = 'node pair.mjs --init-sample'
+      mainEl.append(
+        el('div', { className: 'empty-state-box' }, [
+          el('strong', { text: '本地服务已连接，但任务目录里还没有待办记录' }),
+          el('div', {
+            text: '可在任务库 tasks/demo-a.md 添加带「- 当前处理人：本人」的 Markdown 待办，或在后端目录运行 node pair.mjs --init-sample 生成 1 条示例任务（不覆盖已有文件）。'
+          }),
+          el('div', { className: 'setup-actions' }, [
+            el('button', {
+              type: 'button',
+              text: '复制初始化示例命令',
+              onclick: () =>
+                void copyPureText(sampleCmd, {
+                  successMsg: '已复制初始化命令',
+                  failMsg: '复制失败，请手动运行 node pair.mjs --init-sample'
+                })
+            }),
+            el('button', {
+              type: 'button',
+              className: 'primary',
+              text: '重新检测',
+              onclick: () => void refresh(true)
+            })
+          ])
+        ])
+      )
+    } else {
+      mainEl.textContent = !scope.length
         ? '所选工作区暂无可确认的关联任务。'
         : '没有符合条件的任务，可清除筛选。'
+    }
   }
 }
 
@@ -2917,8 +3381,13 @@ async function refresh(force = false) {
   if (loading) return
   loading = true
   $('#reload').disabled = true
+  const retryBtn = $('#setup-retry')
+  if (retryBtn) {
+    retryBtn.disabled = true
+    retryBtn.textContent = '正在重新检测…'
+  }
   $('#source').textContent = '读取中'
-  setNotice('正在核对本机看板与插件权限…')
+  setNotice('正在核对配对文件、版本指纹与本机看板服务…')
   try {
     try {
       caps = await rpc('health.capabilities', null, 8000)
@@ -2926,7 +3395,15 @@ async function refresh(force = false) {
       caps = null
     }
     const result = await rpc('board.read', force === true ? { force: true } : null, 20000)
-    if (result.error) throw Error(result.error)
+    if (result && result.error) {
+      const err = new Error(result.error)
+      err.diagnostic = result.diagnostic || null
+      throw err
+    }
+    const recovered = hadConnectionFailure
+    hadConnectionFailure = false
+    lastErrorCode = null
+    lastDiagnostic = null
     data = result
     syncDurableReceiptsFromBoard(data)
     renderWorkspaceOptions()
@@ -2941,6 +3418,7 @@ async function refresh(force = false) {
     }
     const fullWrite = Boolean(data.writeCapabilities?.supportsControlledUpdate)
     const macOk = Boolean(data.macHomeCapabilities?.supported && data.macHomeTarget?.available)
+    const modeTag = data.identityMode === 'app' ? '独立应用' : data.identityMode === 'node' ? 'Node' : ''
     $('#source').textContent = data.stale
       ? '历史快照'
       : fullWrite && macOk
@@ -2950,16 +3428,24 @@ async function refresh(force = false) {
           : '单一真源·状态同步'
     setNotice(
       (lost ? '原关联已失效，已回到全局。' : '') +
+        (modeTag ? `${modeTag} 模式 · ` : '') +
         (data.stale ? '任务源未更新，显示旧数据 · ' : '快照 · ') +
         new Date(data.at).toLocaleString('zh-CN', { hour12: false })
     )
+    if (recovered) {
+      showToast(`已连接本地看板（已加载 ${data.rows.length} 条任务）`, 'ok')
+    }
   } catch (e) {
     data = null
+    hadConnectionFailure = true
+    lastErrorCode = (e && typeof e.message === 'string' && e.message) ? e.message : 'offline'
+    lastDiagnostic = (e && e.diagnostic && typeof e.diagnostic === 'object') ? e.diagnostic : null
     renderWorkspaceOptions()
-    $('#source').textContent = '不可用'
-    const msg = errors[e.message] || '无法读取，请检查本机服务或插件权限后刷新重试。'
-    setNotice(msg)
-    showToast(msg, 'err')
+    $('#selection').textContent = ''
+    const guide = buildDiagnosticGuide(lastErrorCode, lastDiagnostic)
+    $('#source').textContent = guide.sourceLabel || '不可用'
+    setNotice(guide.notice)
+    showToast(guide.notice, guide.tone === 'warn' ? 'warn' : 'err')
   } finally {
     loading = false
     $('#reload').disabled = false

@@ -6,6 +6,8 @@
   "description": "个人工作看板本地服务",
   "scripts": {
     "start": "node src/server.mjs",
+    "pair": "node pair.mjs",
+    "setup": "node pair.mjs --init-sample",
     "lint": "node scripts/lint.mjs",
     "test": "node --test tests/*.test.mjs",
     "build": "npm run lint && npm test"

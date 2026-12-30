@@ -3,7 +3,7 @@
   "license": "MIT",
   "id": "workboard-live",
   "name": "个人工作看板 · 协作操作版",
-  "version": "0.3.9",
+  "version": "0.3.10",
   "description": "在 Orca 侧栏按工作区查看 Markdown 待办，更新进展、撤销修改，确认草稿后交给本机 Bot。仅限 macOS，需配对本地 Node.js 服务并授予 trusted-worker 权限。",
   "cover": { "path": "images/cover.png", "alt": "个人工作看板与合成任务示例，展示工作区筛选和接口回归任务" },
   "screenshots": [

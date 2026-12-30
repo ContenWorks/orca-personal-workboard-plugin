@@ -14,6 +14,7 @@ import {
 import { createStorageJournal } from './lib/storage-journal.mjs'
 import { createOrcaAdapter } from './lib/orca-adapter.mjs'
 import {
+  buildPublicDiagnostic,
   normalizeBackendMacHomeCapabilities,
   normalizeBackendWriteCapabilities,
   postLoopbackBoardAction,
@@ -208,7 +209,12 @@ export function createWorkerRuntime({
         return { error: 'denied' }
       }
     }
-    if (readBusy) return { error: 'denied' }
+    if (readBusy) {
+      return {
+        error: 'denied',
+        diagnostic: buildPublicDiagnostic('read_busy', { port: bridgeOptions?.port ?? 4318 })
+      }
+    }
     readBusy = true
     try {
       const effSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000)
@@ -217,11 +223,18 @@ export function createWorkerRuntime({
         forceRefresh: Boolean(input && input.force === true)
       })
       if (rawBoard?.error) {
-        return { error: rawBoard.error }
+        return rawBoard.diagnostic
+          ? { error: rawBoard.error, diagnostic: rawBoard.diagnostic }
+          : { error: rawBoard.error }
       }
       return await projectAndStoreBoardData(rawBoard, { signal: effSignal })
-    } catch {
-      return { error: 'source' }
+    } catch (err) {
+      return {
+        error: 'source',
+        diagnostic: buildPublicDiagnostic(err?.diagnosticReason || 'source_invalid', {
+          port: bridgeOptions?.port ?? 4318
+        })
+      }
     } finally {
       readBusy = false
     }

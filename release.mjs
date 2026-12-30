@@ -45,6 +45,7 @@ const files = [
   "local-board-backend/tests/closeout-backfill.test.mjs",
   "local-board-backend/tests/controlled-update-r2.test.mjs",
   "local-board-backend/tests/mac-home-readback-and-glance-undo.test.mjs",
+  "local-board-backend/tests/pair-onboarding.test.mjs",
   "local-board-backend/tests/server-security.test.mjs",
   "plugin/build.mjs",
   "plugin/src/index.html",
@@ -61,6 +62,7 @@ const files = [
   "plugin/tests/closeout-paired-integration.test.mjs",
   "plugin/tests/feature1-session-open.test.mjs",
   "plugin/tests/feature2-mac-home-and-glance.test.mjs",
+  "plugin/tests/onboarding-pairing-identity.test.mjs",
   "plugin/tests/orca-host-contract.test.ts",
   "plugin/tests/paired-integration.test.mjs",
   "release.mjs"
