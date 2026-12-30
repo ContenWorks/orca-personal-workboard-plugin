@@ -2602,7 +2602,7 @@ function buildCard(row) {
 
 function buildDiagnosticGuide(errCode, diag) {
   const reason = diag && typeof diag.reason === 'string' ? diag.reason : ''
-  const ver = (diag && diag.pluginVersion) || '0.3.10'
+  const ver = (diag && diag.pluginVersion) || '0.3.11'
   const hashShort = (diag && diag.serverHashShort) || '1b9e1deb…44a10d'
   const port = (diag && Number.isInteger(diag.port) && diag.port > 0) ? diag.port : 4318
   const healthCmd = `curl -fsS http://127.0.0.1:${port}/api/health`

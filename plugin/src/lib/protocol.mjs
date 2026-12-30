@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 
-export const PLUGIN_VERSION = '0.3.10'
+export const PLUGIN_VERSION = '0.3.11'
 export const SCHEMA_VERSION = 2
 
 export const BOARD_DIAGNOSTIC_REASONS = Object.freeze([

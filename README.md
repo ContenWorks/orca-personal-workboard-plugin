@@ -4,7 +4,7 @@
 
 **仅限 macOS · 须配对本地 Node.js 服务 · trusted-worker 以当前用户权限运行。** 请先阅读[权限说明](#环境与安全边界)，再按[配置与安装](#配置与安装)启动后端。单独安装插件不会启动服务。
 
-[下载 v0.3.10 完整源码](https://github.com/ContenWorks/orca-personal-workboard-plugin/archive/refs/tags/v0.3.10.zip) · [MIT](LICENSE) · 发布者 [ContenWorks](https://github.com/ContenWorks) · [问题与建议](#一起把个人工作看板做得更好)
+[下载 v0.3.11 完整源码](https://github.com/ContenWorks/orca-personal-workboard-plugin/archive/refs/tags/v0.3.11.zip) · [MIT](LICENSE) · 发布者 [ContenWorks](https://github.com/ContenWorks) · [问题与建议](#一起把个人工作看板做得更好)
 
 ![个人工作看板，展示工作区筛选与分页接口回归任务](images/cover.png)
 
@@ -14,7 +14,7 @@
 
 v0.3.10 修复干净 Git 安装首次配置与核验链路：同时支持标准 `Node` 启动模式与可选原生应用（`app`）身份模式，兼容官方 macOS 安装包 Node（`/usr/local/bin/node`，`root` 只读所有权及通用二进制体积）、软链接 Node 及 `node src/server.mjs` / `npm start` 启动方式；在面板内提供分因诊断（未配对、服务未启动、指纹不匹配、端口占用、目录/Node/参数不符、任务目录缺失等）、可复制的最短可执行配对命令与一键重试，并在 `pair.mjs` 新增 `--init-sample`（仅空库或未建库时写入示例「本人」任务，绝不覆盖旧配置或既有待办）与 `--status`（只读核验）。
 
-首次安装推荐从 Orca 插件设置选择 Git URL，粘贴 `https://github.com/ContenWorks/orca-personal-workboard-plugin#v0.3.10`。另需在独立持久目录准备同版本后端并按面板引导或下文执行最短配对。不要同时从 Git 和文件夹安装，也不要直接在 Orca 管理的插件目录内运行后端。
+首次安装推荐从 Orca 插件设置选择 Git URL，粘贴 `https://github.com/ContenWorks/orca-personal-workboard-plugin#v0.3.11`。另需在独立持久目录准备同版本后端并按面板引导或下文执行最短配对。不要同时从 Git 和文件夹安装，也不要直接在 Orca 管理的插件目录内运行后端。
 
 | 安装来源 | 预期身份与处理 |
 |---|---|
@@ -26,7 +26,7 @@ v0.3.10 修复干净 Git 安装首次配置与核验链路：同时支持标准 
 **先禁用，保留旧安装。** `orca plugin uninstall` 会删除宿主保存的数据和审批。若需要保留历史且不能确认恢复方式，可继续使用原版。
 
 1. **核对并备份。** 运行 `orca plugin list`，记录完整插件身份、来源、版本及配对目录。先核实未决发送的实际会话和回执，暂停操作，禁用旧版，停止后端并退出 Orca。将当前用户的 Orca 数据目录中 `plugins-data/<旧插件身份>/`、原安装源、后端 `.run/`、`~/.workboard-live/pair.json`、任务库（含提醒映射）与自定义配置备份到私有位置。保留权限并核对副本可读、文件数量与摘要。不要上传备份。
-2. **选择一种安装方式。** 从 v0.3.7 / v0.3.8 / v0.3.9 升级时后端 `src/server.mjs` 指纹与 `~/.workboard-live/pair.json` 格式均未改变，可继续使用原后端目录、原配对与现有 `app`/`node` 启动方式，保留操作历史、防重台账与既有任务库。若移动目录，停服后将备份的 `.run/` 恢复到空的新后端目录，核对配置后重跑 `node pair.mjs`（勿使用会覆盖数据的操作；`--init-sample` 也不会覆盖已有文件）。保留原目录。按上表确认身份，使用新 Git 地址单独安装或从原路径重装，按提示复核指纹与权限。若身份或覆盖对象不符，请取消。
+2. **选择一种安装方式。** 从 v0.3.7 / v0.3.8 / v0.3.9 / v0.3.10 升级时后端 `src/server.mjs` 指纹与 `~/.workboard-live/pair.json` 格式均未改变，可继续使用原后端目录、原配对与现有 `app`/`node` 启动方式，保留操作历史、防重台账与既有任务库。若移动目录，停服后将备份的 `.run/` 恢复到空的新后端目录，核对配置后重跑 `node pair.mjs`（勿使用会覆盖数据的操作；`--init-sample` 也不会覆盖已有文件）。保留原目录。按上表确认身份，使用新 Git 地址单独安装或从原路径重装，按提示复核指纹与权限。若身份或覆盖对象不符，请取消。
 3. **验证与恢复。** 只启用一个实例。先在隔离环境用示例库查看任务、测试更新和撤销、预览草稿后取消。切回原库后核对任务数、提醒关联、历史和防重记录。新身份不保证继承宿主存储或审批，不要跨身份复制数据或授权。回执不全时先查原会话，不要重发。
 4. **回退。** 禁用新版，退出 Orca 并停服，另存切换后的变化。恢复原后端、配对和原安装来源，确认原身份后再启用。原数据完好时无需覆盖；若已丢失，在宿主关闭且原身份一致时从备份恢复对应数据目录，重新核对授权。不要用旧快照覆盖新增任务或投递记录。未实际验证跨身份自动迁移、设备恢复或真实 Bot 投递。
 
@@ -69,12 +69,12 @@ orca plugin test "$PWD"
 
 ### 最短首次配置（干净 Git 安装到显示「本人」任务）
 
-从 Orca 插件设置通过 Git URL 安装 `https://github.com/ContenWorks/orca-personal-workboard-plugin#v0.3.10` 并打开「个人工作看板」后，面板会先检测配对、指纹与服务状态并展示可复制的最短可执行命令（不会自动拉起未确认进程）：
+从 Orca 插件设置通过 Git URL 安装 `https://github.com/ContenWorks/orca-personal-workboard-plugin#v0.3.11` 并打开「个人工作看板」后，面板会先检测配对、指纹与服务状态并展示可复制的最短可执行命令（不会自动拉起未确认进程）：
 
 1. **全新环境（尚未准备持久后端目录与任务库）**——在终端确认并执行（`--init-sample` 仅在 `~/work/WorkboardVault/tasks` 不存在或为空时写入 1 条示例「本人」任务，绝不覆盖已有任务页或旧配置）：
 
 ```sh
-git clone --depth 1 --branch v0.3.10 https://github.com/ContenWorks/orca-personal-workboard-plugin.git ~/work/workboard-backend
+git clone --depth 1 --branch v0.3.11 https://github.com/ContenWorks/orca-personal-workboard-plugin.git ~/work/workboard-backend
 cd ~/work/workboard-backend/local-board-backend && node pair.mjs --init-sample && node src/server.mjs
 ```
 

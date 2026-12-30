@@ -767,7 +767,7 @@ test('Built panel/index.html renders per-cause onboarding guide, copyable shorte
       diagnostic: {
         reason: 'pair_missing',
         stage: 'pair',
-        pluginVersion: '0.3.10',
+        pluginVersion: '0.3.11',
         serverHashShort: SHORT_SERVER_HASH,
         port: 4318,
         pairChecked: true,
@@ -783,7 +783,7 @@ test('Built panel/index.html renders per-cause onboarding guide, copyable shorte
       diagnostic: {
         reason: 'service_not_running',
         stage: 'service',
-        pluginVersion: '0.3.10',
+        pluginVersion: '0.3.11',
         serverHashShort: SHORT_SERVER_HASH,
         port: 4318,
         pairChecked: true,
@@ -799,7 +799,7 @@ test('Built panel/index.html renders per-cause onboarding guide, copyable shorte
       diagnostic: {
         reason: 'server_hash_mismatch',
         stage: 'fingerprint',
-        pluginVersion: '0.3.10',
+        pluginVersion: '0.3.11',
         serverHashShort: SHORT_SERVER_HASH,
         port: 4318,
         pairChecked: true,
@@ -815,7 +815,7 @@ test('Built panel/index.html renders per-cause onboarding guide, copyable shorte
       diagnostic: {
         reason: 'vault_missing',
         stage: 'source',
-        pluginVersion: '0.3.10',
+        pluginVersion: '0.3.11',
         serverHashShort: SHORT_SERVER_HASH,
         port: 4318,
         pairChecked: true,
@@ -916,7 +916,7 @@ test('Built panel/index.html renders per-cause onboarding guide, copyable shorte
     orca: {
       plugin: {
         request: async (name) => {
-          if (name === 'health.capabilities') return { ok: true, version: '0.3.10' }
+          if (name === 'health.capabilities') return { ok: true, version: '0.3.11' }
           if (name === 'board.read') {
             const next = responses[Math.min(callIdx++, responses.length - 1)]
             return structuredClone(next)
@@ -1002,7 +1002,7 @@ test('Built panel/index.html renders per-cause onboarding guide, copyable shorte
   guide.querySelector('#setup-retry').onclick()
   await flush()
   assert.equal(document.querySelector('#source').textContent, '指纹不匹配')
-  assert.match(guide.textContent, /指纹与插件 v0\.3\.10 不一致/)
+  assert.match(guide.textContent, /指纹与插件 v0\.3\.11 不一致/)
   assert.match(guide.textContent, new RegExp(SHORT_SERVER_HASH.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
 
   // 4. Retry -> vault_missing
@@ -1039,7 +1039,7 @@ test('Built panel/index.html renders per-cause onboarding guide, copyable shorte
     diagnostic: {
       reason: 'service_not_running',
       stage: 'service',
-      pluginVersion: '0.3.10',
+      pluginVersion: '0.3.11',
       serverHashShort: SHORT_SERVER_HASH,
       port: 4318,
       pairChecked: true,
@@ -1055,7 +1055,7 @@ test('Built panel/index.html renders per-cause onboarding guide, copyable shorte
     diagnostic: {
       reason: 'read_busy',
       stage: 'connection',
-      pluginVersion: '0.3.10',
+      pluginVersion: '0.3.11',
       serverHashShort: SHORT_SERVER_HASH,
       port: 4318,
       pairChecked: true,
