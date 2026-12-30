@@ -4,9 +4,29 @@
 
 **仅限 macOS · 须配对本地 Node.js 服务 · trusted-worker 以当前用户权限运行。** 请先阅读[权限说明](#环境与安全边界)，再按[配置与安装](#配置与安装)启动后端。单独安装插件不会启动服务。
 
-[下载 v0.3.8 完整源码](https://github.com/46542338/orca-personal-workboard-plugin/archive/refs/tags/v0.3.8.zip) · [MIT](LICENSE) · Copyright (c) 2026 46542338
+[下载 v0.3.9 完整源码](https://github.com/ContenWorks/orca-personal-workboard-plugin/archive/refs/tags/v0.3.9.zip) · [MIT](LICENSE) · 发布者 [ContenWorks](https://github.com/ContenWorks)
 
 ![个人工作看板，展示工作区筛选与分页接口回归任务](images/cover.png)
+
+## 安装来源与旧版迁移
+
+本仓库的 GitHub 账号由 `46542338` 更名为 `ContenWorks`，MIT 许可保留原版权声明。插件名与短 ID `workboard-live` 不变。按 [Orca 作者指南](https://github.com/stablyai/orca/blob/main/docs/reference/plugin-authoring.md)，v0.3.9 移除已弃用的 `publisher` 字段。最低宿主版本仍为 1.4.326。
+
+首次安装推荐从 Orca 插件设置选择 Git URL，粘贴 `https://github.com/ContenWorks/orca-personal-workboard-plugin#v0.3.9`。另需解压同版本源码并按下文配置后端。不要同时从 Git 和文件夹安装。
+
+| 安装来源 | 预期身份与处理 |
+|---|---|
+| 新 Git 地址首次安装 | `contenworks.workboard-live`，核对来源后独立审批 |
+| 新文件夹首次安装 | `local.workboard-live`。已有该身份时不要覆盖，先查清其来源 |
+| 原文件夹原路径重装 | Orca 1.4.327 会优先查找同路径的既有发布者。仅当预览身份与旧版一致时再继续 |
+| 旧 Git 地址或旧版显式发布者 | 可能为 `46542338.workboard-live`。改用新地址会改变来源，不能依赖 GitHub 重定向自动迁移 |
+
+**先禁用，保留旧安装。** `orca plugin uninstall` 会删除宿主保存的数据和审批。若需要保留历史且不能确认恢复方式，可继续使用原版。
+
+1. **核对并备份。** 运行 `orca plugin list`，记录完整插件身份、来源、版本及配对目录。先核实未决发送的实际会话和回执，暂停操作，禁用旧版，停止后端并退出 Orca。将当前用户的 Orca 数据目录中 `plugins-data/<旧插件身份>/`、原安装源、后端 `.run/`、`~/.workboard-live/pair.json`、任务库（含提醒映射）与自定义配置备份到私有位置。保留权限并核对副本可读、文件数量与摘要。不要上传备份。
+2. **选择一种安装方式。** 从 v0.3.8 升级时后端代码未变，可继续使用原后端目录和配对，保留操作历史及防重台账。若移动目录，停服后将备份的 `.run/` 恢复到空的新后端目录，核对配置后重新配对。保留原目录。按上表确认身份，使用新 Git 地址单独安装或从原路径重装，按提示复核指纹与权限。若身份或覆盖对象不符，请取消。
+3. **验证与恢复。** 只启用一个实例。先在隔离环境用示例库查看任务、测试更新和撤销、预览草稿后取消。切回原库后核对任务数、提醒关联、历史和防重记录。新身份不保证继承宿主存储或审批，不要跨身份复制数据或授权。回执不全时先查原会话，不要重发。
+4. **回退。** 禁用新版，退出 Orca 并停服，另存切换后的变化。恢复原后端、配对和原安装来源，确认原身份后再启用。原数据完好时无需覆盖；若已丢失，在宿主关闭且原身份一致时从备份恢复对应数据目录，重新核对授权。不要用旧快照覆盖新增任务或投递记录。未实际验证跨身份自动迁移、设备恢复或真实 Bot 投递。
 
 ## 操作示例
 
@@ -16,7 +36,7 @@
 |---|---|---|
 | ![查看任务状态与下一步](images/overview.png) | ![核对本机助手与任务正文](images/dispatch.png) | ![记录进展和等待条件](images/update.png) |
 
-v0.3.8 更新了目录介绍、封面和操作截图，功能与权限保持不变。解压到持久目录后可直接使用发布根，无需自行构建。
+v0.3.9 更新发布者和安装地址，功能与权限保持不变。图示沿用 v0.3.8。解压到持久目录后可直接使用发布根，无需自行构建。
 
 ## 环境与安全边界
 
@@ -70,7 +90,7 @@ NODE_BIN="$(node -p 'process.execPath')"
 "$NODE_BIN" "$PWD/src/server.mjs"
 ```
 
-3. 在完整发布根执行 `orca plugin install "$PWD"`，核对来源、权限和本次指纹后按 CLI 提示批准。安装插件不会自动运行后端。打开「个人工作看板」，核对示例卡和服务状态。
+3. 如果已从 Git URL 安装，请跳过本步。选择本地安装时，在完整发布根执行 `orca plugin install "$PWD"`，核对来源、权限和本次指纹后按 CLI 提示批准。安装插件不会自动运行后端。打开「个人工作看板」，核对示例卡和服务状态。
 4. 在 Orca 本地创建或选择有权读取示例库的 Bot，配置自己的模型并创建一个开放的 Home Chat。投递要求本机名称为 `mac 助手` 的可用 Bot 及唯一 Home Chat。发送前核对目标和草稿，超时先查回执。可选的 `mini 助手` 用于读取配对环境。已回复的会话再次核验时偶尔仅显示「已送达」，请核对会话原文。复制标题和失焦提交可能需要前台焦点。
 5. 提醒集成依赖 macOS EventKit 和提醒事项完整访问授权。普通 Node 模式可调用 osascript/JXA，未授权时提醒读取或联动写入可能失败。可选原生应用需要 macOS 14 以上和 Swift 工具链。在后端目录运行 `bash scripts/build-app.sh` 会编译、临时签名并注册本地应用。准备独立的 `Workboard Tasks` 清单。如需应用身份，先停 Node，在同一目录、同一环境运行 `BOARD_NODE_BIN="$NODE_BIN" BOARD_WORK_DIR="$PWD" "app/个人工作看板.app/Contents/MacOS/个人工作看板" --run-server`。授权前核对应用身份和清单，仅用合成提醒验证双端回读与撤销。自动启动时需另行核对环境变量和目录，仓库未附个人启动配置。
 

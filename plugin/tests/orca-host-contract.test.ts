@@ -44,7 +44,7 @@ test('0.3.6 enforces 4 minimal capabilities (agent:launch & terminal:read & sett
     const caps = await worker.request('health.capabilities', null)
     assertStrictJsonValue(caps, 'health.capabilities')
     assert.equal(caps.ok, true)
-    assert.equal(caps.version, '0.3.8')
+    assert.equal(caps.version, '0.3.9')
     assert.equal(caps.architecture, 'single_source_of_truth_bridge')
     assert.equal(caps.minimalCapabilitiesCount, 4)
     assert.equal(caps.settingsPermissionRemoved, true)
