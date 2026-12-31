@@ -31,7 +31,7 @@ function run(argv) {
     }
   }
   if (!target) {
-    return JSON.stringify({ error: "list_not_found", listName: listName });
+    return JSON.stringify({ error: "list_not_found", authStatus: status, listName: listName });
   }
   var pred = store.predicateForRemindersInCalendars($.NSArray.arrayWithObject(target));
   var done = false;
@@ -82,7 +82,7 @@ function run(argv) {
   if (!done) {
     return JSON.stringify({ error: "timeout" });
   }
-  return JSON.stringify({ ok: true, listName: listName, items: items });
+  return JSON.stringify({ ok: true, authStatus: status, listName: listName, items: items });
 }
 `;
 
@@ -201,6 +201,10 @@ export function normalizeReminderRecord(raw) {
   };
 }
 
+function normalizeVerifiedAuthStatus(value) {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 4 ? value : null;
+}
+
 export async function readMacReminders({
   listName = REMINDERS_LIST_NAME,
   timeoutMs = REMINDERS_TIMEOUT_MS,
@@ -251,8 +255,7 @@ export async function readMacReminders({
       ? `个人工作看板.app(pid=${process.pid}) -> EventKit`
       : `node(pid=${process.pid}, ppid=${process.ppid}) -> /usr/bin/osascript (EventKit)`;
     if (parsed.error === 'permission_denied') {
-      const code = Number(parsed.authStatus);
-      const authStatus = Number.isFinite(code) ? code : null;
+      const authStatus = normalizeVerifiedAuthStatus(parsed.authStatus);
       let message;
       if (authStatus === 0) {
         message =
@@ -279,10 +282,15 @@ export async function readMacReminders({
       };
     }
     if (parsed.error === 'list_not_found') {
+      const authStatus = normalizeVerifiedAuthStatus(parsed.authStatus);
       return {
         status: {
           state: 'error',
+          code: 'list_not_found',
           label: '列表不存在',
+          authStatus,
+          canRequestNativeAuth: authStatus === 0,
+          executor: executorLabel,
           message: `未找到 Mac 提醒列表「${listName}」`,
           updatedAt: now.toISOString(),
           durationMs: Date.now() - started

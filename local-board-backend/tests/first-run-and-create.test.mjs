@@ -20,7 +20,7 @@ import { createConflictService } from '../src/writes/conflict-service.mjs'
 import { createControlledUpdateService } from '../src/writes/controlled-update-service.mjs'
 import { createLocalStateStore } from '../src/writes/store.mjs'
 import { createTaskStatusService } from '../src/writes/task-status-service.mjs'
-import { requestMacRemindersAuth } from '../src/sources/reminders.mjs'
+import { readMacReminders, requestMacRemindersAuth } from '../src/sources/reminders.mjs'
 import { executeReminderWrite } from '../src/writes/reminders-writer.mjs'
 
 const BACKEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -719,5 +719,222 @@ test('R2 Fix 2 (P2-2): WORKBOARD_DISABLE_REAL_REMINDERS=1 blocks real executeRem
   } finally {
     if (prevDisable === undefined) delete process.env.WORKBOARD_DISABLE_REAL_REMINDERS
     else process.env.WORKBOARD_DISABLE_REAL_REMINDERS = prevDisable
+  }
+})
+
+test('R3 Fix (R2-P2-1): Clean Mac without Workboard Tasks list propagates verified authStatus through real readMacReminders, auto-creates list & 1 unique linked sample reminder on refresh, and NEVER promotes unknown/unauthorized list_not_found to authorized', async () => {
+  // 1. Verify embedded JXA script checks status !== 3 before emitting verified authStatus on list_not_found
+  const remSrc = fs.readFileSync(path.join(BACKEND_ROOT, 'src', 'sources', 'reminders.mjs'), 'utf8')
+  const permGuardIdx = remSrc.indexOf('if (status !== 3)')
+  const listNotFoundIdx = remSrc.indexOf('error: "list_not_found", authStatus: status')
+  assert.ok(permGuardIdx > 0 && listNotFoundIdx > permGuardIdx, 'JXA must check status !== 3 before emitting verified authStatus on list_not_found')
+
+  // 2. Anti-promotion negative cases on real readMacReminders: unknown/missing/unauthorized authStatus MUST NEVER become 3!
+  for (const [label, payload, expectedAuth, expectedCanPrompt] of [
+    ['missing authStatus', { error: 'list_not_found', listName: 'Workboard Tasks' }, null, false],
+    ['null authStatus', { error: 'list_not_found', authStatus: null, listName: 'Workboard Tasks' }, null, false],
+    ['string authStatus', { error: 'list_not_found', authStatus: '3', listName: 'Workboard Tasks' }, null, false],
+    ['denied authStatus=2', { error: 'list_not_found', authStatus: 2, listName: 'Workboard Tasks' }, 2, false],
+    ['restricted authStatus=1', { error: 'list_not_found', authStatus: 1, listName: 'Workboard Tasks' }, 1, false],
+    ['notDetermined authStatus=0', { error: 'list_not_found', authStatus: 0, listName: 'Workboard Tasks' }, 0, true]
+  ]) {
+    const res = await readMacReminders({
+      listName: 'Workboard Tasks',
+      execFn: async () => ({ stdout: JSON.stringify(payload), stderr: '' })
+    })
+    assert.equal(res.status.state, 'error', `${label}: state must remain error`)
+    assert.equal(res.status.code, 'list_not_found', `${label}: code must be list_not_found`)
+    assert.equal(res.status.authStatus, expectedAuth, `${label}: must preserve exact verified authStatus without promoting to 3`)
+    assert.equal(res.status.canRequestNativeAuth, expectedCanPrompt, `${label}: canRequestNativeAuth mismatch`)
+    assert.notEqual(res.status.authStatus, 3, `${label}: must NEVER promote unknown/unauthorized to 3`)
+  }
+
+  // 3. Full end-to-end clean-Mac flow through REAL readMacReminders({ execFn }) -> createBoardAggregator -> createBoardServer
+  const tmpHome = makeTempDir('wb-r3-cleanmac-')
+  const vaultDir = path.join(tmpHome, 'work', 'WorkboardVault')
+  const env = { ...process.env, HOME: tmpHome, BOARD_VAULT_DIR: vaultDir }
+
+  let authStatus = 2 // Initially denied on fresh Mac
+  let listExists = false // Workboard Tasks list does NOT exist yet on fresh Mac!
+  let forceUnknownListNotFound = false
+  const reminders = []
+  let createCalls = 0
+
+  const probeAuthFn = async () => ({ ok: true, authStatus, authorized: authStatus === 3 })
+  const writeReminderFn = async (patch) => {
+    createCalls++
+    assert.equal(patch.op, 'create')
+    assert.equal(patch.createListIfMissing, true)
+    assert.equal(patch.idempotent, true)
+    if (authStatus !== 3) {
+      throw Object.assign(new Error('Mac 提醒事项未授权'), { code: 'permission_denied', statusCode: 403 })
+    }
+    listExists = true
+    const existing = reminders.find((r) => r.name === patch.setName)
+    if (existing) {
+      return { ok: true, op: 'create', alreadyExists: true, after: existing }
+    }
+    const item = {
+      id: `x-apple-reminder://R3-CLEAN-${reminders.length + 1}`,
+      name: patch.setName,
+      body: patch.setBody || '',
+      completed: false,
+      dueComponents: null,
+      remindMeDate: null,
+      modificationDate: new Date().toISOString(),
+      completionDate: null
+    }
+    reminders.push(item)
+    return { ok: true, op: 'create', alreadyExists: false, after: item }
+  }
+
+  // Controlled JXA execFn faithfully matching JXA_EVENTKIT_READ output schema
+  const controlledJxaExecFn = async (cmd, args) => {
+    assert.equal(cmd, 'osascript')
+    assert.equal(args[4], 'Workboard Tasks')
+    assert.match(String(args[3]), /list_not_found.*authStatus:\s*status/)
+    if (forceUnknownListNotFound) {
+      return { stdout: JSON.stringify({ error: 'list_not_found', listName: 'Workboard Tasks' }), stderr: '' }
+    }
+    if (authStatus !== 3) {
+      return { stdout: JSON.stringify({ error: 'permission_denied', authStatus }), stderr: '' }
+    }
+    if (!listExists) {
+      return { stdout: JSON.stringify({ error: 'list_not_found', authStatus: 3, listName: 'Workboard Tasks' }), stderr: '' }
+    }
+    return {
+      stdout: JSON.stringify({ ok: true, authStatus: 3, listName: 'Workboard Tasks', items: reminders }),
+      stderr: ''
+    }
+  }
+
+  try {
+    // Step A: First-run while denied (authStatus=2) -> creates 1 sample task, defers reminder, no list created
+    const boot = await bootstrapFirstRun({
+      sourceDir: BACKEND_ROOT,
+      home: tmpHome,
+      env,
+      reminderProbeFn: probeAuthFn,
+      reminderCreateFn: writeReminderFn
+    })
+    assert.equal(boot.ok, true)
+    assert.equal(boot.sampleCreated, true)
+    assert.equal(boot.sampleReminderState, 'deferred_unauthorized')
+    assert.equal(listExists, false)
+    assert.equal(reminders.length, 0)
+    assert.equal(createCalls, 0)
+
+    const tasksDir = path.join(vaultDir, 'tasks')
+    const store = createLocalStateStore({ runDir: path.join(tmpHome, 'run') })
+    const readObs = ({ now = new Date() } = {}) =>
+      readObsidianTasks({ tasksDir, reminderMapPath: path.join(tasksDir, 'reminder-map.json'), now })
+    const aggregator = createBoardAggregator({
+      store,
+      identityManager: { getIdentitySummary: async () => ({ mode: 'node', appInstalled: false }) },
+      readObsidianTasks: readObs,
+      readMacReminders: ({ now = new Date() } = {}) =>
+        readMacReminders({ listName: 'Workboard Tasks', execFn: controlledJxaExecFn, now }),
+      readOrcaLocal: async ({ now = new Date() } = {}) => ({
+        status: { state: 'offline', label: '离线', updatedAt: now.toISOString() },
+        agentRecords: [],
+        sessions: [],
+        worktreeSessions: [],
+        workspaces: [],
+        macHomeTarget: { available: false, botName: 'mac 助手', hostId: 'local' }
+      }),
+      readOrcaMini: async ({ now = new Date() } = {}) => ({
+        status: { state: 'offline', label: '离线', updatedAt: now.toISOString() },
+        agentRecords: [],
+        sessions: []
+      }),
+      readKnowledgeSummary: () => null,
+      readKnowledgeDetail: () => ({ status: { state: 'offline' }, counts: {} }),
+      readPipelineMirrorSummary: () => null,
+      readPipelineMirrorDocument: () => ({ ok: false, statusCode: 404, error: 'disabled' })
+    })
+
+    let deferredSyncInvocations = 0
+    const server = createBoardServer({
+      port: 0,
+      host: '127.0.0.1',
+      aggregator,
+      syncDeferredSampleReminderFn: async () => {
+        deferredSyncInvocations++
+        return syncDeferredSampleReminder({
+          home: tmpHome,
+          env,
+          reminderProbeFn: probeAuthFn,
+          reminderCreateFn: writeReminderFn
+        })
+      }
+    })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const port = server.address().port
+
+    try {
+      // Step B: Refresh while still denied (authStatus=2) -> permission_denied, NO sync attempted
+      const deniedRes = await httpReq(port, '/api/board?refresh=1')
+      assert.equal(deniedRes.status, 200)
+      assert.equal(deniedRes.json.data.sources.reminders.state, 'permission_denied')
+      assert.equal(deniedRes.json.data.sources.reminders.authStatus, 2)
+      assert.equal(deniedRes.json.data.sources.reminders.canRequestNativeAuth, false)
+      assert.equal(deferredSyncInvocations, 0)
+      assert.equal(listExists, false)
+      assert.equal(reminders.length, 0)
+
+      // Step C: Refresh when list_not_found lacks verified authStatus -> unknown (null), MUST NOT trigger sync!
+      forceUnknownListNotFound = true
+      const unknownRes = await httpReq(port, '/api/board?refresh=1')
+      assert.equal(unknownRes.status, 200)
+      assert.equal(unknownRes.json.data.sources.reminders.state, 'error')
+      assert.equal(unknownRes.json.data.sources.reminders.authStatus, null)
+      assert.equal(deferredSyncInvocations, 0, 'Unknown authStatus on list_not_found MUST NOT trigger deferred sample sync')
+      assert.equal(listExists, false)
+      assert.equal(reminders.length, 0)
+      forceUnknownListNotFound = false
+
+      // Step D: User enables Reminders in System Settings (authStatus=3) while Workboard Tasks list STILL does not exist!
+      // Trigger 3 concurrent /api/board?refresh=1 calls -> auto-creates list + EXACTLY 1 sample reminder + unique link!
+      authStatus = 3
+      const [c1, c2, c3] = await Promise.all([
+        httpReq(port, '/api/board?refresh=1'),
+        httpReq(port, '/api/board?refresh=1'),
+        httpReq(port, '/api/board?refresh=1')
+      ])
+      assert.equal(c1.status, 200)
+      assert.equal(c2.status, 200)
+      assert.equal(c3.status, 200)
+      assert.equal(listExists, true, 'Deferred sample sync must create missing Workboard Tasks list')
+      assert.equal(reminders.length, 1, 'Must create strictly 1 sample reminder across concurrent refreshes')
+      assert.equal(createCalls, 1, 'Must call reminder create strictly once')
+      assert.equal(reminders[0].name, SAMPLE_REMINDER_TITLE)
+
+      const firstRunRec = JSON.parse(fs.readFileSync(path.join(tmpHome, '.workboard-live', 'first-run.json'), 'utf8'))
+      assert.equal(firstRunRec.sampleReminderState, 'created')
+      const remMap = JSON.parse(fs.readFileSync(path.join(tasksDir, 'reminder-map.json'), 'utf8'))
+      assert.equal(remMap[SAMPLE_REMINDER_TITLE], SAMPLE_TASK_TITLE)
+
+      // The response itself (and repeated refreshes) now report state=ok, authStatus=3, and reminderLinkState=unique!
+      for (const r of [c1, c2, c3]) {
+        assert.equal(r.json.data.sources.reminders.state, 'ok')
+        assert.equal(r.json.data.sources.reminders.authStatus, 3)
+        assert.equal(r.json.data.openTasks.length, 1)
+        assert.equal(r.json.data.openTasks[0].title, SAMPLE_TASK_TITLE)
+        assert.equal(r.json.data.openTasks[0].reminderLinkState, 'unique')
+      }
+
+      // Step E: Repeated refresh after creation -> strictly 1 reminder, 0 extra creates, unique link preserved!
+      const repeatRes = await httpReq(port, '/api/board?refresh=1')
+      assert.equal(repeatRes.status, 200)
+      assert.equal(repeatRes.json.data.sources.reminders.state, 'ok')
+      assert.equal(repeatRes.json.data.sources.reminders.authStatus, 3)
+      assert.equal(repeatRes.json.data.openTasks[0].reminderLinkState, 'unique')
+      assert.equal(reminders.length, 1)
+      assert.equal(createCalls, 1)
+    } finally {
+      await new Promise((resolve) => server.close(resolve))
+    }
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true })
   }
 })

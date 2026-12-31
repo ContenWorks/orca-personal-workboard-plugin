@@ -1324,7 +1324,7 @@ function projectRemindersStatusForPanel(rawRem, listName = 'Workboard Tasks') {
   return {
     state: safeTruncateDisplay(rawRem.state || 'unknown', 32),
     label: safeTruncateDisplay(rawRem.label || '', 32),
-    authStatus: Number.isFinite(Number(rawRem.authStatus)) ? Number(rawRem.authStatus) : null,
+    authStatus: typeof rawRem.authStatus === 'number' && Number.isInteger(rawRem.authStatus) ? rawRem.authStatus : null,
     canRequestNativeAuth: Boolean(rawRem.canRequestNativeAuth === true),
     listName: safeTruncateDisplay(listName, 64),
     message: safeTruncateDisplay(rawRem.message || '', 220),
