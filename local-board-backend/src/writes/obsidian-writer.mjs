@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ALLOWED_TASK_FILES, STALE_LOCK_MS, TASKS_DIR } from '../config.mjs';
+import { ALLOWED_TASK_FILES, PROJECT_FILE_MAP, STALE_LOCK_MS, TASKS_DIR } from '../config.mjs';
 import { cleanTaskTitle, parseTaskMarkdown } from '../sources/obsidian.mjs';
 import { todayShanghai, toShanghaiDateTime } from '../utils/dates.mjs';
 
@@ -1581,5 +1581,183 @@ export function rollbackControlledObsidianBlock({
       };
     },
     { staleLockMs, nowMsFn }
+  );
+}
+
+/**
+ * Resolves a safe target task markdown file for task creation:
+ * - Rejects non-.md, README.md, project-task-context.md, path traversal, and symlinks.
+ * - Allows any already-existing real `.md` task file inside `tasksDir`, OR any whitelisted
+ *   file in `ALLOWED_TASK_FILES` (creating the initial file scaffold if missing).
+ */
+function resolveTaskCreateTarget({ file, project, tasksDir = TASKS_DIR }) {
+  const base = path.basename(String(file || ''));
+  if (!base || base !== file || !/\.md$/i.test(base)) {
+    throw Object.assign(new Error('非法任务文件名'), { statusCode: 400, code: 'INVALID_FILE' });
+  }
+  if (base === 'README.md' || base === 'project-task-context.md') {
+    throw Object.assign(new Error('禁止写入非任务页文件'), { statusCode: 403, code: 'FORBIDDEN_FILE' });
+  }
+  fs.mkdirSync(tasksDir, { recursive: true });
+  const realRoot = fs.realpathSync(tasksDir);
+  const full = path.join(realRoot, base);
+
+  let exists = false;
+  try {
+    const ls = fs.lstatSync(full);
+    if (ls.isSymbolicLink() || !ls.isFile()) {
+      throw Object.assign(new Error('目标任务文件为软链接或非普通文件，已拒绝写入'), {
+        statusCode: 403,
+        code: 'PATH_ESCAPE'
+      });
+    }
+    exists = true;
+  } catch (err) {
+    if (err?.code !== 'ENOENT') throw err;
+  }
+
+  if (!exists) {
+    if (!ALLOWED_TASK_FILES.includes(base)) {
+      throw Object.assign(new Error(`文件不在白名单中且尚未存在：${base}`), {
+        statusCode: 403,
+        code: 'FORBIDDEN_FILE'
+      });
+    }
+    const headerProj = sanitizeSingleLine(project || PROJECT_FILE_MAP[base] || base.replace(/\.md$/i, ''), 60) || '待办';
+    fs.writeFileSync(full, `# ${headerProj}\n\n## 待办\n`, { encoding: 'utf8', mode: 0o644, flag: 'wx' });
+  }
+
+  const realFile = fs.realpathSync(full);
+  if (!realFile.startsWith(realRoot + path.sep)) {
+    throw Object.assign(new Error('检测到软链接路径越界'), { statusCode: 403, code: 'PATH_ESCAPE' });
+  }
+  return { filePath: realFile, file: base, project: PROJECT_FILE_MAP[base] || project || base.replace(/\.md$/i, '') };
+}
+
+/**
+ * Deterministically appends a single new Markdown task under `## 待办` with advisory file lock,
+ * whole-file SHA-1 pre-rename verification, fsync, and full parse readback verification.
+ */
+export function createObsidianTask({
+  tasksDir = TASKS_DIR,
+  file = 'demo-a.md',
+  project = '',
+  title,
+  owner = '本人',
+  dueDate = null,
+  waitingFor = '',
+  nextAfterCondition = '',
+  now = new Date(),
+  staleLockMs = STALE_LOCK_MS
+} = {}) {
+  const cleanTitle = sanitizeSingleLine(title, 200);
+  if (!cleanTitle) {
+    throw Object.assign(new Error('请填写任务标题'), { statusCode: 400, code: 'EMPTY_TITLE' });
+  }
+  if (/\[\[|\]\(/.test(cleanTitle)) {
+    throw Object.assign(new Error('任务标题请填写纯文本，不要包含 Markdown 链接语法'), {
+      statusCode: 400,
+      code: 'INVALID_TITLE'
+    });
+  }
+  const cleanOwner = sanitizeSingleLine(owner || '本人', 80) || '本人';
+  const cleanWaiting = sanitizeSingleLine(waitingFor || '', 200);
+  const cleanNext = sanitizeSingleLine(nextAfterCondition || '', 240);
+  if (/\[\[|\]\(/.test(cleanWaiting) || /\[\[|\]\(/.test(cleanNext)) {
+    throw Object.assign(new Error('在等/下一步请填写纯文本或直接粘贴网址'), {
+      statusCode: 400,
+      code: 'GLANCE_MARKDOWN_LINK'
+    });
+  }
+  let cleanDue = null;
+  if (dueDate !== undefined && dueDate !== null && String(dueDate).trim() !== '') {
+    const ymd = String(dueDate).trim();
+    if (!isValidCalendarYmd(ymd)) {
+      throw Object.assign(new Error('截止日期格式无效，须为有效 YYYY-MM-DD'), {
+        statusCode: 400,
+        code: 'INVALID_DUE_DATE'
+      });
+    }
+    cleanDue = ymd;
+  }
+
+  const target = resolveTaskCreateTarget({ file, project, tasksDir });
+
+  return withAdvisoryFileLock(
+    target.filePath,
+    () => {
+      const raw = fs.readFileSync(target.filePath, 'utf8');
+      const fileHashBefore = sha1(raw);
+      const eol = raw.includes('\r\n') ? '\r\n' : '\n';
+      const lines = raw.split(/\r?\n/);
+
+      const headLine = cleanDue ? `- [ ] ${cleanTitle} 📅 ${cleanDue}` : `- [ ] ${cleanTitle}`;
+      const newBlock = [headLine, `  - 当前处理人：${cleanOwner}`];
+      if (cleanWaiting) newBlock.push(`  - 在等什么：${cleanWaiting}`);
+      if (cleanNext) newBlock.push(`  - 达到条件后的下一步：${cleanNext}`);
+
+      let todoIdx = lines.findIndex((l) => /^##\s+待办\s*$/.test(l.trim()));
+      let nextLines;
+      if (todoIdx >= 0) {
+        let insertAt = lines.length;
+        for (let i = todoIdx + 1; i < lines.length; i++) {
+          if (/^##\s+/.test(lines[i])) {
+            insertAt = i;
+            break;
+          }
+        }
+        while (insertAt > todoIdx + 1 && lines[insertAt - 1].trim() === '') {
+          insertAt--;
+        }
+        const beforePart = lines.slice(0, insertAt);
+        const afterPart = lines.slice(insertAt);
+        const needLeadingBlank = beforePart.length > todoIdx + 1 ? false : true;
+        const prefix = needLeadingBlank ? [...beforePart, ''] : beforePart;
+        const suffix = afterPart.length && afterPart[0].trim() !== '' ? ['', ...afterPart] : afterPart;
+        nextLines = [...prefix, ...newBlock, ...suffix];
+      } else {
+        const trimmed = lines.slice();
+        while (trimmed.length && trimmed[trimmed.length - 1].trim() === '') trimmed.pop();
+        nextLines = [...trimmed, '', '## 待办', '', ...newBlock, ''];
+      }
+
+      const content = nextLines.join(eol).replace(/\n*$/, eol);
+      atomicSingleWriteWithVerify({
+        filePath: target.filePath,
+        expectedFileHash: fileHashBefore,
+        content,
+        conflictCode: 'SNAPSHOT_MISMATCH'
+      });
+
+      const rereadRaw = fs.readFileSync(target.filePath, 'utf8');
+      const parsed = parseTaskMarkdown(rereadRaw, {
+        file: target.file,
+        filePath: target.filePath,
+        mtimeIso: now.toISOString(),
+        todayYmd: todayShanghai(now)
+      });
+      const expectedBlockHash = sha1(newBlock.join('\n'));
+      const created =
+        parsed.tasks.find((t) => t.title === cleanTitle && t.blockHash === expectedBlockHash) ||
+        parsed.tasks.filter((t) => t.title === cleanTitle).pop();
+      if (!created) {
+        throw Object.assign(new Error('新建任务后回读校验未命中目标条目'), {
+          statusCode: 500,
+          code: 'READBACK_MISMATCH'
+        });
+      }
+      return {
+        ok: true,
+        status: 'created_and_verified',
+        file: target.file,
+        filePath: target.filePath,
+        project: parsed.project || target.project,
+        task: created,
+        blockLines: newBlock,
+        afterFileHash: sha1(rereadRaw),
+        message: `已在 ${target.file} 新建任务「${cleanTitle}」并回读确认`
+      };
+    },
+    { staleLockMs, nowMsFn: () => now.getTime() }
   );
 }

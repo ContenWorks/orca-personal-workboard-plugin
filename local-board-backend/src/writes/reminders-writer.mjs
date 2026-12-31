@@ -63,23 +63,46 @@ function run(argv) {
     var c = cals.objectAtIndex(i);
     if (ObjC.unwrap(c.title) === patch.listName) { targetCal = c; break; }
   }
-  if (!targetCal) return JSON.stringify({ ok: false, error: "list_not_found" });
+  if (!targetCal) {
+    if (patch.op === "create" && patch.createListIfMissing === true) {
+      var defCal = store.defaultCalendarForNewReminders();
+      if (!defCal || defCal.isNil() || !defCal.source || defCal.source.isNil()) {
+        return JSON.stringify({ ok: false, error: "no_default_source" });
+      }
+      var newCal = $.EKCalendar.calendarForEntityTypeEventStore($.EKEntityTypeReminder, store);
+      newCal.title = patch.listName;
+      newCal.source = defCal.source;
+      var calErr = Ref();
+      if (!store.saveCalendarCommitError(newCal, true, calErr)) {
+        return JSON.stringify({ ok: false, error: "create_list_failed" });
+      }
+      targetCal = newCal;
+    } else {
+      return JSON.stringify({ ok: false, error: "list_not_found" });
+    }
+  }
 
   if (patch.op === "create") {
     var name = String(patch.setName || "").trim();
     if (!name) return JSON.stringify({ ok: false, error: "missing_name" });
     var pred = store.predicateForRemindersInCalendars($.NSArray.arrayWithObject(targetCal));
-    var done = false, dup = false, t0 = Date.now();
+    var done = false, existingItem = null, t0 = Date.now();
     store.fetchRemindersMatchingPredicateCompletion(pred, function(rems) {
       if (rems && !rems.isNil()) {
         for (var j = 0; j < Number(rems.count); j++) {
-          if (ObjC.unwrap(rems.objectAtIndex(j).title) === name) { dup = true; break; }
+          var cand = rems.objectAtIndex(j);
+          if (ObjC.unwrap(cand.title) === name) { existingItem = cand; break; }
         }
       }
       done = true;
     });
     while (!done && Date.now() - t0 < 8000) $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.02));
-    if (dup) return JSON.stringify({ ok: false, error: "duplicate_title" });
+    if (existingItem) {
+      if (patch.idempotent === true) {
+        return JSON.stringify({ ok: true, op: "create", alreadyExists: true, reminder: fmtRem(existingItem) });
+      }
+      return JSON.stringify({ ok: false, error: "duplicate_title" });
+    }
     var nr = $.EKReminder.reminderWithEventStore(store);
     nr.calendar = targetCal;
     nr.title = name;
@@ -226,6 +249,7 @@ export async function executeReminderWrite(
     return {
       ok: true,
       op: 'create',
+      alreadyExists: Boolean(parsed.alreadyExists),
       after: normalizeReminderRecord(parsed.reminder)
     };
   }
@@ -235,4 +259,46 @@ export async function executeReminderWrite(
     before: normalizeReminderRecord(parsed.before),
     after: normalizeReminderRecord(parsed.after)
   };
+}
+
+const JXA_EVENTKIT_AUTH_STATUS = `
+ObjC.import("EventKit");
+function run() {
+  var status = Number($.EKEventStore.authorizationStatusForEntityType($.EKEntityTypeReminder));
+  return JSON.stringify({ ok: true, authStatus: status, authorized: status === 3 });
+}
+`;
+
+export async function probeRemindersAuthStatus({
+  timeoutMs = 5000,
+  execFn = execFileAsync
+} = {}) {
+  if (process.platform !== 'darwin' && execFn === execFileAsync) {
+    return { ok: false, platform: process.platform, authStatus: null, authorized: false, reason: 'non_macos' };
+  }
+  if (process.env.WORKBOARD_DISABLE_REAL_REMINDERS === '1' && execFn === execFileAsync) {
+    return { ok: false, platform: process.platform, authStatus: 0, authorized: false, reason: 'disabled_by_env' };
+  }
+  try {
+    const { stdout } = await execFn('osascript', ['-l', 'JavaScript', '-e', JXA_EVENTKIT_AUTH_STATUS], {
+      timeout: timeoutMs,
+      maxBuffer: 256 * 1024
+    });
+    const parsed = JSON.parse(String(stdout || '').trim());
+    const authStatus = Number.isFinite(Number(parsed.authStatus)) ? Number(parsed.authStatus) : null;
+    return {
+      ok: true,
+      platform: process.platform,
+      authStatus,
+      authorized: authStatus === 3
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      platform: process.platform,
+      authStatus: null,
+      authorized: false,
+      reason: String(err?.message || err).slice(0, 120)
+    };
+  }
 }

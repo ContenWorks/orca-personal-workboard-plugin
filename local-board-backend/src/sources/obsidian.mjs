@@ -782,6 +782,7 @@ export function readObsidianTasks({ tasksDir = TASKS_DIR, now = new Date() } = {
           updatedAt: now.toISOString(),
           durationMs: Date.now() - started
         },
+        tasksDir: path.resolve(tasksDir),
         tasks: [],
         exploreItems: [],
         reminderMap: {},
@@ -830,6 +831,7 @@ export function readObsidianTasks({ tasksDir = TASKS_DIR, now = new Date() } = {
         durationMs: Date.now() - started,
         fileCount: filesRead.length
       },
+      tasksDir: realRoot,
       tasks,
       exploreItems,
       reminderMap,
@@ -846,6 +848,7 @@ export function readObsidianTasks({ tasksDir = TASKS_DIR, now = new Date() } = {
         updatedAt: now.toISOString(),
         durationMs: Date.now() - started
       },
+      tasksDir: path.resolve(tasksDir),
       tasks: [],
       exploreItems: [],
       reminderMap: {},

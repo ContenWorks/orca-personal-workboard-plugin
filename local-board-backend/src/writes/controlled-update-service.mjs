@@ -1,7 +1,8 @@
-import { CONTROLLED_TASK_UPDATE_ENABLED, REMINDERS_LIST_NAME, STALE_LOCK_MS, TASKS_DIR } from '../config.mjs';
+import { CONTROLLED_TASK_UPDATE_ENABLED, PROJECT_FILE_MAP, REMINDERS_LIST_NAME, STALE_LOCK_MS, TASKS_DIR } from '../config.mjs';
 import { reminderSnapshotHash } from '../sources/reconcile.mjs';
 import {
   applyControlledObsidianUpdate,
+  createObsidianTask,
   locateTaskBlockByHashOrLine,
   readTaskBlock,
   readTaskFileHash,
@@ -9,7 +10,7 @@ import {
   rollbackControlledObsidianBlock,
   validateCloseoutBackfill
 } from './obsidian-writer.mjs';
-import { executeReminderWrite, updateReminderBodyOwner } from './reminders-writer.mjs';
+import { buildNormalizedReminderTitle, executeReminderWrite, updateReminderBodyOwner } from './reminders-writer.mjs';
 
 const CONTROLLED_FIELDS = Object.freeze([
   'appendProgress',
@@ -59,6 +60,7 @@ export function createControlledUpdateService({
           supportedFields: CONTROLLED_FIELDS.slice(),
           supportsControlledUpdate: true,
           supportsCloseoutBackfill: true,
+          supportsTaskCreate: true,
           supportsRollback: true,
           supportsUndo: true
         }
@@ -66,9 +68,161 @@ export function createControlledUpdateService({
           supportedFields: ['setDone'],
           supportsControlledUpdate: false,
           supportsCloseoutBackfill: false,
+          supportsTaskCreate: true,
           supportsRollback: false,
           supportsUndo: true
         };
+  }
+
+  async function createTask(body = {}) {
+    const idempotencyKey =
+      typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
+        ? body.idempotencyKey.trim().slice(0, 80)
+        : null;
+    if (idempotencyKey && typeof store.findOperationByIdempotencyKey === 'function') {
+      const existingOp = store.findOperationByIdempotencyKey(idempotencyKey);
+      if (existingOp && existingOp.actionType === 'task_create') {
+        return {
+          statusCode: 200,
+          json: {
+            ok: true,
+            deduplicated: true,
+            opId: existingOp.opId,
+            task: existingOp.after?.obsidian || null,
+            message: '重复新建请求已幂等拦截，返回原创建结果'
+          }
+        };
+      }
+    }
+
+    const file = typeof body.file === 'string' && body.file.trim() ? body.file.trim() : 'demo-a.md';
+    const project =
+      typeof body.project === 'string' && body.project.trim()
+        ? body.project.trim()
+        : PROJECT_FILE_MAP[file] || '示例甲';
+    const owner = typeof body.owner === 'string' && body.owner.trim() ? body.owner.trim() : '本人';
+    const syncReminder = Boolean(body.syncReminder === true);
+
+    try {
+      const created = createObsidianTask({
+        tasksDir,
+        file,
+        project,
+        title: body.title,
+        owner,
+        dueDate: body.dueDate || null,
+        waitingFor: body.waitingFor || '',
+        nextAfterCondition: body.nextAfterCondition || '',
+        now: nowFn(),
+        staleLockMs
+      });
+
+      let reminderSync = {
+        attempted: false,
+        ok: false,
+        code: null,
+        reminderId: null,
+        message: '仅写入任务页（未请求同步新建 Mac 提醒）'
+      };
+      if (syncReminder) {
+        reminderSync.attempted = true;
+        try {
+          const rw = await reminderWriteFn(
+            {
+              listName: remindersListName,
+              op: 'create',
+              setName: buildNormalizedReminderTitle(created.project, created.task.title),
+              setBody: `当前处理人：${owner}。`,
+              setDueDate: created.task.dueDate || undefined,
+              createListIfMissing: true,
+              idempotent: true
+            },
+            { allowedListName: remindersListName }
+          );
+          reminderSync = {
+            attempted: true,
+            ok: true,
+            code: rw.alreadyExists ? 'already_exists' : 'created',
+            reminderId: rw.after?.id || null,
+            message: rw.alreadyExists ? '对应 Mac 提醒已存在（未重复创建）' : '已同步创建对应 Mac 提醒并回读确认'
+          };
+        } catch (remErr) {
+          reminderSync = {
+            attempted: true,
+            ok: false,
+            code: remErr?.code || 'REMINDERS_WRITE_FAILED',
+            reminderId: null,
+            message:
+              remErr?.code === 'permission_denied'
+                ? 'Mac 提醒尚未授权，任务已写入 Markdown，授权后可继续同步'
+                : `任务已写入 Markdown，但 Mac 提醒创建失败（${remErr?.message || remErr}）`
+          };
+        }
+      }
+
+      const opEntry = store.recordOperation({
+        actionType: 'task_create',
+        idempotencyKey: idempotencyKey || undefined,
+        fieldLabel: '新建任务',
+        title: created.task.title,
+        project: created.project,
+        targetSide: reminderSync.ok ? 'both' : 'obsidian',
+        targetIds: {
+          taskId: created.task.id,
+          file: created.file,
+          lineNumber: created.task.lineNumber,
+          reminderId: reminderSync.reminderId || null
+        },
+        beforeText: '（无）',
+        afterText: `${created.file}:${created.task.lineNumber}`,
+        before: { obsidian: null, reminder: null },
+        after: {
+          obsidian: {
+            id: created.task.id,
+            file: created.file,
+            lineNumber: created.task.lineNumber,
+            title: created.task.title,
+            blockHash: created.task.blockHash
+          },
+          reminder: reminderSync.reminderId ? { id: reminderSync.reminderId } : null
+        },
+        perSideResult: {
+          obsidian: 'created_and_verified',
+          reminders: reminderSync.attempted ? (reminderSync.ok ? 'created_and_verified' : 'failed') : 'not_requested'
+        },
+        status: 'succeeded',
+        partialFailed: false,
+        canUndo: false,
+        undone: false
+      });
+
+      return {
+        statusCode: 200,
+        json: {
+          ok: true,
+          opId: opEntry.opId,
+          task: {
+            id: created.task.id,
+            title: created.task.title,
+            project: created.project,
+            file: created.file,
+            lineNumber: created.task.lineNumber,
+            blockHash: created.task.blockHash
+          },
+          reminderSync,
+          message: reminderSync.attempted ? `${created.message}；${reminderSync.message}` : created.message
+        }
+      };
+    } catch (err) {
+      return {
+        statusCode: err?.statusCode || 400,
+        json: {
+          ok: false,
+          code: err?.code || 'TASK_CREATE_FAILED',
+          error: err instanceof Error ? err.message : String(err)
+        }
+      };
+    }
   }
 
   async function updateTask(body = {}) {
@@ -841,6 +995,7 @@ export function createControlledUpdateService({
   return {
     isEnabled,
     getWriteCapabilities,
+    createTask,
     updateTask,
     rollbackUpdate,
     undoControlledUpdate,

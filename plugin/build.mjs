@@ -10,7 +10,8 @@ import { Script } from 'node:vm'
 
 const srcDir = new URL('./src/', import.meta.url)
 const readSrc = (rel) => readFileSync(new URL(rel, srcDir), 'utf8')
-assert.equal(hash(join(boardDir, 'src/server.mjs')), '1b9e1deb6ae95deeb7ce04296028ccd71040fd20e512973993c250902944a10d')
+assert.equal(hash(join(boardDir, 'src/server.mjs')), 'a2efd7824d9895c0dfe58eab11e915c5e8fa13a60d88718d046426d4d427d4af')
+assert.equal(hash(join(boardDir, 'pair.mjs')), 'd73496b0f6c7046556bdaba25b286d0414bd3b01b1db9b2deca2cd68bad96241')
 const outDir = process.argv[2] || 'workboard-live'
 
 // 1. Validate Panel JS syntax & strict sandbox boundaries
@@ -50,7 +51,7 @@ const manifest = JSON.parse(readSrc('orca-plugin.json'))
 assert.equal(manifest.manifestVersion, 2)
 assert.equal(manifest.id, 'workboard-live')
 assert.equal(Object.hasOwn(manifest, 'publisher'), false, 'Use the source-derived Orca publisher')
-assert.equal(manifest.version, '0.3.11')
+assert.equal(manifest.version, '0.3.12')
 assert.equal(manifest.execution, 'trusted-worker')
 assert.deepEqual(
   manifest.capabilities.map((c) => c.kind).sort(),
@@ -70,11 +71,16 @@ assert.equal(
 )
 assert.equal(manifest.contributes.settings, undefined, 'contributes.settings must be removed')
 
-// Ensure paired PINNED_SERVER_HASH matches upgraded 0.3.7 local-board-backend/src/server.mjs
+// Ensure paired PINNED_SERVER_HASH & PINNED_PAIR_HASH match current local-board-backend release artifacts
 assert.match(
   readSrc('lib/board-bridge.mjs'),
-  /PINNED_SERVER_HASH\s*=\s*'1b9e1deb6ae95deeb7ce04296028ccd71040fd20e512973993c250902944a10d'/,
-  'PINNED_SERVER_HASH must match paired upgraded 0.3.7 server.mjs SHA-256'
+  /PINNED_SERVER_HASH\s*=\s*'a2efd7824d9895c0dfe58eab11e915c5e8fa13a60d88718d046426d4d427d4af'/,
+  'PINNED_SERVER_HASH must match current local-board-backend/src/server.mjs SHA-256'
+)
+assert.match(
+  readSrc('lib/board-bridge.mjs'),
+  /PINNED_PAIR_HASH\s*=\s*'d73496b0f6c7046556bdaba25b286d0414bd3b01b1db9b2deca2cd68bad96241'/,
+  'PINNED_PAIR_HASH must match current local-board-backend/pair.mjs SHA-256'
 )
 
 // 4. Clean deterministic build output

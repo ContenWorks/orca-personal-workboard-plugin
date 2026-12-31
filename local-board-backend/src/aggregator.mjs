@@ -1,4 +1,14 @@
-import { AUTO_REFRESH_MS, CACHE_TTL_MS, KNOWLEDGE_CACHE_TTL_MS, STALE_THRESHOLD_MS } from './config.mjs';
+import {
+  AUTO_REFRESH_MS,
+  CACHE_TTL_MS,
+  KNOWLEDGE_CACHE_TTL_MS,
+  PROJECT_FILE_MAP,
+  REMINDERS_LIST_NAME,
+  STALE_THRESHOLD_MS,
+  TASKS_DIR,
+  VAULT_DIR,
+  VAULT_NAME
+} from './config.mjs';
 import { createIdentityManager } from './identity.mjs';
 import { readKnowledgeDetail, readKnowledgeSummary } from './sources/knowledge.mjs';
 import { readObsidianTasks } from './sources/obsidian.mjs';
@@ -260,11 +270,27 @@ export function createBoardAggregator(overrides = {}) {
       }
     }
 
+    const effectiveTasksDir = obs.data.tasksDir || TASKS_DIR;
+    const filesMap = new Map();
+    for (const f of obs.data.filesRead || []) {
+      if (f && f.file) filesMap.set(f.file, { file: f.file, project: f.project || PROJECT_FILE_MAP[f.file] || f.file, exists: true });
+    }
+    for (const [file, project] of Object.entries(PROJECT_FILE_MAP)) {
+      if (!filesMap.has(file)) filesMap.set(file, { file, project, exists: false });
+    }
+
     return {
       generatedAt: now.toISOString(),
       generatedAtLabel: toShanghaiDateTime(now),
       autoRefreshMs: AUTO_REFRESH_MS,
       identity: identitySummary,
+      taskLocation: {
+        vaultDir: VAULT_DIR,
+        tasksDir: effectiveTasksDir,
+        vaultName: VAULT_NAME,
+        remindersListName: REMINDERS_LIST_NAME,
+        files: Array.from(filesMap.values())
+      },
       sources: {
         obsidian: obs.status,
         reminders: rem.status,

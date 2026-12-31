@@ -1,25 +1,30 @@
 import {
   ALLOWED_GLANCE_FIELDS,
   CLOSEOUT_SOURCE_LABELS,
+  MARK_DONE_RECEIPT_AUTO_COLLAPSE_MS,
   PLUGIN_VERSION,
   RESERVED_EXTENSIONS,
   SAFE_ID_RE,
   assertAllowedKeys,
   assertBoundedString,
+  computeStableReceiptKey,
   generateOpaqueId,
   todayShanghai,
   validateGlanceFieldValue,
+  validateTaskCreateInput,
   validateTaskUpdatePatch
 } from './lib/protocol.mjs'
 import { createStorageJournal } from './lib/storage-journal.mjs'
 import { createOrcaAdapter } from './lib/orca-adapter.mjs'
 import {
+  bootstrapAndStartLocalBackend,
   buildPublicDiagnostic,
   normalizeBackendMacHomeCapabilities,
   normalizeBackendWriteCapabilities,
   postLoopbackBoardAction,
   projectBoardSnapshot,
-  readLoopbackBoard
+  readLoopbackBoard,
+  resolvePackagedBackendDir
 } from './lib/board-bridge.mjs'
 import { openAssociatedSession } from './lib/session-opener.mjs'
 import { createMacHomeDispatcher } from './lib/mac-home-dispatcher.mjs'
@@ -121,7 +126,9 @@ export function createWorkerRuntime({
   orca = null,
   bridgeOptions = {},
   orcaAdapterOptions = {},
+  bootstrapOptions = {},
   postBoardActionFn = postLoopbackBoardAction,
+  bootstrapFn = bootstrapAndStartLocalBackend,
   storageBackend = null,
   nowFn = () => new Date()
 } = {}) {
@@ -131,7 +138,14 @@ export function createWorkerRuntime({
     nowFn: () => nowFn().getTime()
   })
 
+  const bootstrapEnabled = Boolean(bootstrapOptions?.enabled === true)
+  const markDoneAutoCollapseMs =
+    Number.isFinite(bootstrapOptions?.markDoneAutoCollapseMs) && bootstrapOptions.markDoneAutoCollapseMs > 0
+      ? bootstrapOptions.markDoneAutoCollapseMs
+      : MARK_DONE_RECEIPT_AUTO_COLLAPSE_MS
+
   let readBusy = false
+  let bootstrapInflight = null
   let currentSnapshot = null
   let lastBackendWriteCaps = normalizeBackendWriteCapabilities(null)
   let lastBackendMacHomeCaps = normalizeBackendMacHomeCapabilities(null)
@@ -139,6 +153,15 @@ export function createWorkerRuntime({
   const inFlightTaskApplyIdem = new Set()
   const inFlightTaskApplySource = new Set()
   const inFlightOpActions = new Set()
+
+  function canOfferBootstrap() {
+    const plat = bootstrapOptions?.platform ?? process.platform
+    if (plat !== 'darwin') return false
+    if (typeof bootstrapOptions?.resolvePackagedFn === 'function') {
+      return Boolean(bootstrapOptions.resolvePackagedFn(bootstrapOptions?.pluginRootDir || null))
+    }
+    return Boolean(resolvePackagedBackendDir(bootstrapOptions?.pluginRootDir || null))
+  }
 
   function pruneTaskConfirms() {
     const now = nowFn().getTime()
@@ -192,17 +215,38 @@ export function createWorkerRuntime({
       writeOps,
       backendWriteCapabilities: lastBackendWriteCaps,
       backendMacHomeCapabilities: lastBackendMacHomeCaps,
-      liveLocalWorkspaces
+      liveLocalWorkspaces,
+      nowMs: nowFn().getTime()
     })
     currentSnapshot = projected.snapshotState
     return projected.publicBoard
   }
 
+  async function runSingleflightBootstrap({ signal } = {}) {
+    if (bootstrapInflight) return bootstrapInflight
+    bootstrapInflight = (async () => {
+      try {
+        return await bootstrapFn({
+          port: bridgeOptions?.port ?? 4318,
+          verifyIdentityFn: bridgeOptions?.verifyIdentityFn,
+          ...bootstrapOptions,
+          signal
+        })
+      } finally {
+        bootstrapInflight = null
+      }
+    })()
+    return bootstrapInflight
+  }
+
   async function handleBoardRead(input, { signal } = {}) {
     if (input !== null && input !== undefined) {
       try {
-        assertAllowedKeys(input, ['force'], 'board.read')
+        assertAllowedKeys(input, ['force', 'autoBootstrap'], 'board.read')
         if (input.force !== undefined && typeof input.force !== 'boolean') {
+          return { error: 'denied' }
+        }
+        if (input.autoBootstrap !== undefined && typeof input.autoBootstrap !== 'boolean') {
           return { error: 'denied' }
         }
       } catch {
@@ -217,26 +261,119 @@ export function createWorkerRuntime({
     }
     readBusy = true
     try {
-      const effSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000)
-      const rawBoard = await readLoopbackBoard(effSignal, {
+      const effSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000)
+      const forceRefresh = Boolean(input && input.force === true)
+      let rawBoard = await readLoopbackBoard(effSignal, {
         ...bridgeOptions,
-        forceRefresh: Boolean(input && input.force === true)
+        forceRefresh
       })
-      if (rawBoard?.error) {
-        return rawBoard.diagnostic
-          ? { error: rawBoard.error, diagnostic: rawBoard.diagnostic }
-          : { error: rawBoard.error }
+
+      const shouldAutoBootstrap =
+        input?.autoBootstrap === true || (input?.autoBootstrap !== false && bootstrapEnabled)
+      const bootableReason =
+        rawBoard?.error &&
+        ['pair_missing', 'service_not_running'].includes(rawBoard?.diagnostic?.reason || '')
+
+      let bootstrapSummary = null
+      if (shouldAutoBootstrap && bootableReason) {
+        const bootRes = await runSingleflightBootstrap({ signal: effSignal })
+        if (bootRes && bootRes.ok) {
+          bootstrapSummary = {
+            mode: bootRes.mode || 'bootstrapped',
+            started: Boolean(bootRes.started),
+            sampleCreated: Boolean(bootRes.sampleCreated),
+            sampleReminderState: bootRes.sampleReminderState || null,
+            remindersAuthStatus: bootRes.remindersAuthStatus ?? null
+          }
+          rawBoard = await readLoopbackBoard(effSignal, {
+            ...bridgeOptions,
+            forceRefresh: true
+          })
+        } else if (bootRes && bootRes.reason) {
+          return {
+            error: 'identity',
+            diagnostic: buildPublicDiagnostic(bootRes.reason, {
+              port: bridgeOptions?.port ?? 4318,
+              canBootstrap: canOfferBootstrap()
+            })
+          }
+        }
       }
-      return await projectAndStoreBoardData(rawBoard, { signal: effSignal })
+
+      if (rawBoard?.error) {
+        const diag = rawBoard.diagnostic
+          ? {
+              ...rawBoard.diagnostic,
+              canBootstrap: Boolean(
+                canOfferBootstrap() &&
+                  ['pair_missing', 'service_not_running', 'bootstrap_failed'].includes(rawBoard.diagnostic.reason)
+              )
+            }
+          : null
+        return diag ? { error: rawBoard.error, diagnostic: diag } : { error: rawBoard.error }
+      }
+      const pub = await projectAndStoreBoardData(rawBoard, { signal: effSignal })
+      return bootstrapSummary ? { ...pub, bootstrapSummary } : pub
     } catch (err) {
       return {
         error: 'source',
         diagnostic: buildPublicDiagnostic(err?.diagnosticReason || 'source_invalid', {
-          port: bridgeOptions?.port ?? 4318
+          port: bridgeOptions?.port ?? 4318,
+          canBootstrap: canOfferBootstrap()
         })
       }
     } finally {
       readBusy = false
+    }
+  }
+
+  async function handleBoardBootstrap(input, { signal } = {}) {
+    if (input !== null && input !== undefined) {
+      try {
+        assertAllowedKeys(input, ['force'], 'board.bootstrap')
+      } catch {
+        return { ok: false, code: 'invalid_params', error: '请求参数非法' }
+      }
+    }
+    const effSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000)
+    const bootRes = await runSingleflightBootstrap({ signal: effSignal })
+    if (!bootRes || !bootRes.ok) {
+      const reason = bootRes?.reason || 'bootstrap_failed'
+      return {
+        ok: false,
+        code: reason,
+        error: bootRes?.detail || '本地初始化或启动未完成',
+        diagnostic: buildPublicDiagnostic(reason, {
+          port: bridgeOptions?.port ?? 4318,
+          canBootstrap: canOfferBootstrap()
+        })
+      }
+    }
+    const rawBoard = await readLoopbackBoard(effSignal, {
+      ...bridgeOptions,
+      forceRefresh: true
+    })
+    if (rawBoard?.error) {
+      return {
+        ok: false,
+        code: rawBoard.diagnostic?.reason || rawBoard.error,
+        error: '已完成初始化但读取看板未就绪，请重试',
+        diagnostic: rawBoard.diagnostic
+          ? { ...rawBoard.diagnostic, canBootstrap: canOfferBootstrap() }
+          : buildPublicDiagnostic('connection_interrupted', { port: bridgeOptions?.port ?? 4318 })
+      }
+    }
+    const board = await projectAndStoreBoardData(rawBoard, { signal: effSignal })
+    return {
+      ok: true,
+      bootstrapSummary: {
+        mode: bootRes.mode || 'bootstrapped',
+        started: Boolean(bootRes.started),
+        sampleCreated: Boolean(bootRes.sampleCreated),
+        sampleReminderState: bootRes.sampleReminderState || null,
+        remindersAuthStatus: bootRes.remindersAuthStatus ?? null
+      },
+      board
     }
   }
 
@@ -660,6 +797,10 @@ export function createWorkerRuntime({
               opId: existingOp.opId,
               receiptKey: existingOp.receiptKey,
               status: existingOp.status,
+              isMarkDone: Boolean(existingOp.isMarkDone),
+              writeConfirmed: Boolean(existingOp.writeConfirmed),
+              autoDismissAt: existingOp.receiptAutoDismissAt || null,
+              receiptDismissed: Boolean(existingOp.receiptDismissed),
               partialFailed: existingOp.partialFailed,
               rolledBack: existingOp.rolledBack,
               failedSide: existingOp.failedSide,
@@ -812,6 +953,13 @@ export function createWorkerRuntime({
                   (currentSnapshot?.backendWriteCapabilities?.supportsRollback || lastBackendWriteCaps.supportsRollback)
               )
 
+        const isMarkDone = Boolean(plan.patch.setDone === true)
+        const writeConfirmed = Boolean(ok && !partialFailed && !autoRolledBack && statusCode >= 200 && statusCode < 300)
+        const receiptAutoDismissAt =
+          isMarkDone && writeConfirmed
+            ? new Date(nowFn().getTime() + markDoneAutoCollapseMs).toISOString()
+            : null
+
         const savedOp = await journal.recordWriteOp({
           backendOpId,
           idempotencyKey,
@@ -827,6 +975,10 @@ export function createWorkerRuntime({
             .join('；'),
           statusCode,
           status: ok ? 'succeeded' : 'partial_failed',
+          isMarkDone,
+          writeConfirmed,
+          receiptAutoDismissAt,
+          receiptDismissed: false,
           partialFailed,
           failedSide,
           succeededSide: body.succeededSide || (partialFailed ? 'obsidian' : null),
@@ -850,6 +1002,10 @@ export function createWorkerRuntime({
           opId: savedOp.opId,
           receiptKey: savedOp.receiptKey,
           status: savedOp.status,
+          isMarkDone: savedOp.isMarkDone,
+          writeConfirmed: savedOp.writeConfirmed,
+          autoDismissAt: savedOp.receiptAutoDismissAt,
+          autoDismissMs: savedOp.isMarkDone && savedOp.writeConfirmed ? markDoneAutoCollapseMs : null,
           partialFailed,
           rolledBack: false,
           failedSide,
@@ -952,10 +1108,18 @@ export function createWorkerRuntime({
         }
 
         const mergedBackendOpId = typeof body.opId === 'string' && body.opId ? body.opId : op.backendOpId
+        const isMarkDone = Boolean(op.isMarkDone)
+        const receiptAutoDismissAt = isMarkDone
+          ? new Date(nowFn().getTime() + markDoneAutoCollapseMs).toISOString()
+          : null
         const updated = await journal.updateWriteOp(op.opId, {
           backendOpId: mergedBackendOpId,
           statusCode,
           status: 'succeeded',
+          isMarkDone,
+          writeConfirmed: true,
+          receiptAutoDismissAt,
+          receiptDismissed: false,
           partialFailed: false,
           failedSide: null,
           retrySidePayload: null,
@@ -972,6 +1136,10 @@ export function createWorkerRuntime({
           statusCode,
           opId: updated.opId,
           receiptKey: updated.receiptKey,
+          isMarkDone: updated.isMarkDone,
+          writeConfirmed: updated.writeConfirmed,
+          autoDismissAt: updated.receiptAutoDismissAt,
+          autoDismissMs: updated.isMarkDone && updated.writeConfirmed ? markDoneAutoCollapseMs : null,
           perSide: updated.perSide,
           canUndo: updated.canUndo,
           canRollback: false,
@@ -1222,6 +1390,226 @@ export function createWorkerRuntime({
     }
   }
 
+  async function handleOpsReceiptDismiss(input) {
+    try {
+      assertAllowedKeys(input, ['opId', 'reason'], 'ops.receipt.dismiss')
+      const opId = assertBoundedString(input.opId, { name: 'opId', min: 4, max: 64, pattern: SAFE_ID_RE })
+      const reason = input.reason === 'auto' || input.reason === 'manual' ? input.reason : 'manual'
+      const op = await journal.getWriteOp(opId)
+      if (!op) {
+        return { ok: false, code: 'not_found', statusCode: 404, error: '未找到对应的操作回执记录' }
+      }
+      if (op.partialFailed || op.status !== 'succeeded') {
+        return {
+          ok: false,
+          code: 'PARTIAL_FAILURE_NOT_DISMISSIBLE',
+          statusCode: 409,
+          error: '失败、部分失败或待恢复提示不可自动收起，请先处理或核对'
+        }
+      }
+      const updated = await journal.updateWriteOp(opId, {
+        receiptDismissed: true,
+        receiptDismissedAt: nowFn().toISOString(),
+        receiptDismissReason: reason
+      })
+      return {
+        ok: true,
+        opId: updated.opId,
+        receiptKey: updated.receiptKey,
+        receiptDismissed: true,
+        receiptDismissReason: reason
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        code: err?.code || 'invalid_params',
+        statusCode: err?.statusCode || 400,
+        error: err?.message || '收起回执失败'
+      }
+    }
+  }
+
+  async function handleTaskCreate(input, { signal } = {}) {
+    try {
+      const clean = validateTaskCreateInput(input)
+      const writeCaps = currentSnapshot?.backendWriteCapabilities || lastBackendWriteCaps
+      if (writeCaps.supportsTaskCreate === false) {
+        return {
+          ok: false,
+          statusCode: 501,
+          code: 'TASK_CREATE_NOT_SUPPORTED',
+          error: '当前连接的旧版 4318 后端尚未提供新建任务接口；可直接在任务目录 Markdown 文件添加，或切换至最新版后端。'
+        }
+      }
+      const effSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(20_000)]) : AbortSignal.timeout(20_000)
+      const res = await postBoardActionFn(bridgeOptions, {
+        pathname: '/api/tasks/create',
+        payload: clean,
+        signal: effSignal
+      })
+      const body = res?.json || {}
+      const statusCode = res?.statusCode || 500
+      if (!body.ok || statusCode < 200 || statusCode >= 300) {
+        return {
+          ok: false,
+          statusCode,
+          code: body.code || (statusCode === 404 ? 'TASK_CREATE_NOT_SUPPORTED' : 'TASK_CREATE_FAILED'),
+          error: body.error || body.message || `新建任务失败（HTTP ${statusCode}）`
+        }
+      }
+
+      const createdTask = body.task || {}
+      const sourceKey = createdTask.id || `${clean.file}:${createdTask.title || clean.title}`
+      const savedOp = await journal.recordWriteOp({
+        backendOpId: typeof body.opId === 'string' ? body.opId : null,
+        idempotencyKey: clean.idempotencyKey,
+        actionType: 'task_create',
+        endpoint: '/api/tasks/create',
+        taskId: createdTask.id || '',
+        sourceKey,
+        receiptKey: computeStableReceiptKey(sourceKey),
+        taskTitle: createdTask.title || clean.title,
+        project: createdTask.project || clean.project || '示例甲',
+        patchSummary: `新建任务 → ${createdTask.file || clean.file}`,
+        statusCode,
+        status: 'succeeded',
+        isMarkDone: false,
+        writeConfirmed: true,
+        receiptDismissed: true,
+        partialFailed: false,
+        canUndo: false,
+        canRollback: false,
+        message: body.message || '已新建任务并回读确认'
+      })
+
+      let freshBoard = null
+      if (body.boardData && typeof body.boardData === 'object') {
+        freshBoard = await projectAndStoreBoardData(
+          {
+            ok: true,
+            data: body.boardData,
+            _backendWriteCapabilities: lastBackendWriteCaps,
+            _backendMacHomeCapabilities: lastBackendMacHomeCaps
+          },
+          { signal: effSignal }
+        )
+      }
+
+      return {
+        ok: true,
+        statusCode: 200,
+        opId: savedOp.opId,
+        task: createdTask,
+        reminderSync: body.reminderSync || null,
+        message: body.message || '已新建任务并回读确认',
+        board: freshBoard
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        statusCode: err?.statusCode || 400,
+        code: err?.code || 'TASK_CREATE_FAILED',
+        error: err?.message || '新建任务失败'
+      }
+    }
+  }
+
+  async function handleTaskLocationOpen(input, { signal } = {}) {
+    if (input !== null && input !== undefined) {
+      try {
+        assertAllowedKeys(input, [], 'task.location.open')
+      } catch {
+        return { ok: false, code: 'invalid_params', error: '不接受额外参数' }
+      }
+    }
+    try {
+      const effSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000)
+      const res = await postBoardActionFn(bridgeOptions, {
+        pathname: '/api/open/tasks-dir',
+        payload: {},
+        signal: effSignal
+      })
+      const body = res?.json || {}
+      return {
+        ok: Boolean(body.ok && res.statusCode >= 200 && res.statusCode < 300),
+        statusCode: res?.statusCode || 500,
+        message: body.message || null,
+        error: body.ok ? null : body.error || '打开任务目录失败'
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        code: err?.code || 'open_failed',
+        error: err?.message || '打开任务目录失败'
+      }
+    }
+  }
+
+  async function handleRemindersRequestAuth(input, { signal } = {}) {
+    if (input !== null && input !== undefined) {
+      try {
+        assertAllowedKeys(input, [], 'reminders.requestAuth')
+      } catch {
+        return { ok: false, code: 'invalid_params', error: '不接受额外参数' }
+      }
+    }
+    try {
+      const effSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(55_000)]) : AbortSignal.timeout(55_000)
+      const res = await postBoardActionFn(bridgeOptions, {
+        pathname: '/api/open/reminders-auth',
+        payload: {},
+        signal: effSignal
+      })
+      const body = res?.json || {}
+      return {
+        ok: Boolean(body.ok && res.statusCode >= 200 && res.statusCode < 300),
+        statusCode: res?.statusCode || 500,
+        authStatus: body.authStatus ?? null,
+        pending: Boolean(body.pending),
+        sampleReminderSync: body.sampleReminderSync || null,
+        message: body.message || null,
+        error: body.ok ? null : body.error || '触发 Mac 提醒事项授权失败'
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        code: err?.code || 'auth_failed',
+        error: err?.message || '触发 Mac 提醒事项授权失败'
+      }
+    }
+  }
+
+  async function handleRemindersOpenSettings(input, { signal } = {}) {
+    if (input !== null && input !== undefined) {
+      try {
+        assertAllowedKeys(input, [], 'reminders.openSettings')
+      } catch {
+        return { ok: false, code: 'invalid_params', error: '不接受额外参数' }
+      }
+    }
+    try {
+      const effSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000)
+      const res = await postBoardActionFn(bridgeOptions, {
+        pathname: '/api/open/reminders-settings',
+        payload: {},
+        signal: effSignal
+      })
+      const body = res?.json || {}
+      return {
+        ok: Boolean(body.ok && res.statusCode >= 200 && res.statusCode < 300),
+        statusCode: res?.statusCode || 500,
+        message: body.message || null,
+        error: body.ok ? null : body.error || '打开系统设置失败'
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        code: err?.code || 'open_failed',
+        error: err?.message || '打开系统设置失败'
+      }
+    }
+  }
+
   function toStrictJsonValue(value) {
     if (value === undefined) return null
     return JSON.parse(JSON.stringify(value))
@@ -1229,18 +1617,24 @@ export function createWorkerRuntime({
 
   const rawHandlers = {
     'board.read': handleBoardRead,
+    'board.bootstrap': handleBoardBootstrap,
     'health.capabilities': handleCapabilities,
     'session.open': handleSessionOpen,
     'macHome.preview': handleMacHomePreview,
     'macHome.send': handleMacHomeSend,
     'macHome.readback': handleMacHomeReadback,
     'macHome.open': handleMacHomeOpen,
+    'task.create': handleTaskCreate,
+    'task.location.open': handleTaskLocationOpen,
     'task.glance.save': handleTaskGlanceSave,
     'task.update.preview': handleTaskUpdatePreview,
     'task.update.apply': handleTaskUpdateApply,
     'task.update.retrySide': handleTaskRetrySide,
     'task.update.rollback': handleTaskRollback,
-    'task.update.undo': handleTaskUndo
+    'task.update.undo': handleTaskUndo,
+    'ops.receipt.dismiss': handleOpsReceiptDismiss,
+    'reminders.requestAuth': handleRemindersRequestAuth,
+    'reminders.openSettings': handleRemindersOpenSettings
   }
 
   const handlers = Object.fromEntries(
@@ -1261,7 +1655,7 @@ let activeDisposables = []
 
 export default function activate(orca) {
   activeDisposables = []
-  const runtime = createWorkerRuntime({ orca })
+  const runtime = createWorkerRuntime({ orca, bootstrapOptions: { enabled: true } })
   for (const [name, fn] of Object.entries(runtime.handlers)) {
     const d = orca.panels.handle(name, fn)
     if (d && typeof d.dispose === 'function') activeDisposables.push(d)

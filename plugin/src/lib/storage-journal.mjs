@@ -79,6 +79,10 @@ function normalizeWriteOpRecord(raw) {
   }
   const alreadyRolledBack = Boolean(raw.rolledBack) || raw.rollbackOutcome === 'restored_and_verified'
   const partialFailed = alreadyRolledBack ? false : Boolean(raw.partialFailed)
+  const status = alreadyRolledBack ? 'rolled_back' : typeof raw.status === 'string' ? raw.status : 'failed'
+  const isMarkDone = Boolean(raw.isMarkDone)
+  const writeConfirmed = Boolean(raw.writeConfirmed === true && status === 'succeeded' && !partialFailed && !alreadyRolledBack)
+  const canDismissReceipt = !partialFailed && status === 'succeeded'
   return {
     schemaVersion: SCHEMA_VERSION,
     opId: raw.opId,
@@ -93,7 +97,22 @@ function normalizeWriteOpRecord(raw) {
     project: typeof raw.project === 'string' ? raw.project.slice(0, 80) : '',
     patchSummary: typeof raw.patchSummary === 'string' ? raw.patchSummary.slice(0, 180) : '',
     statusCode: Number.isFinite(raw.statusCode) ? raw.statusCode : null,
-    status: alreadyRolledBack ? 'rolled_back' : typeof raw.status === 'string' ? raw.status : 'failed',
+    status,
+    isMarkDone,
+    writeConfirmed,
+    receiptAutoDismissAt:
+      canDismissReceipt && isMarkDone && writeConfirmed && typeof raw.receiptAutoDismissAt === 'string'
+        ? raw.receiptAutoDismissAt
+        : null,
+    receiptDismissed: canDismissReceipt ? Boolean(raw.receiptDismissed) : false,
+    receiptDismissedAt:
+      canDismissReceipt && raw.receiptDismissed && typeof raw.receiptDismissedAt === 'string'
+        ? raw.receiptDismissedAt
+        : null,
+    receiptDismissReason:
+      canDismissReceipt && raw.receiptDismissed && typeof raw.receiptDismissReason === 'string'
+        ? raw.receiptDismissReason.slice(0, 32)
+        : null,
     partialFailed,
     failedSide: partialFailed && typeof raw.failedSide === 'string' ? raw.failedSide : null,
     succeededSide: typeof raw.succeededSide === 'string' ? raw.succeededSide : null,

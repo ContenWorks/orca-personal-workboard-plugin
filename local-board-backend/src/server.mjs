@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createJumpActions } from './actions.mjs';
 import { createBoardAggregator } from './aggregator.mjs';
+import { syncDeferredSampleReminder } from '../pair.mjs';
 import {
   ALLOWED_STATIC_FILES,
   APP_DISPLAY_NAME,
@@ -99,6 +100,7 @@ export function createBoardServer({
   conflictService = null,
   taskStatusService = null,
   controlledUpdateService = null,
+  syncDeferredSampleReminderFn = syncDeferredSampleReminder,
   enableControlledTaskUpdate = CONTROLLED_TASK_UPDATE_ENABLED,
   staleLockMs = STALE_LOCK_MS,
   rateLimitMaxPerWindow = 60,
@@ -352,9 +354,26 @@ export function createBoardServer({
           return sendJson(res, result.ok ? 200 : result.statusCode || 400, result);
         }
 
+        if (pathname === '/api/open/tasks-dir') {
+          const result = await resolvedActions.openTasksDir();
+          return sendJson(res, result.ok ? 200 : result.statusCode || 400, result);
+        }
+
         if (pathname === '/api/open/reminders-auth') {
           const result = await resolvedActions.requestRemindersAuth();
-          return sendJson(res, result.ok ? 200 : result.statusCode || 400, result);
+          let sampleReminderSync = null;
+          if (result && result.ok && typeof syncDeferredSampleReminderFn === 'function') {
+            try {
+              sampleReminderSync = await syncDeferredSampleReminderFn();
+            } catch {
+              sampleReminderSync = null;
+            }
+            aggregator.invalidateCache();
+          }
+          return sendJson(res, result.ok ? 200 : result.statusCode || 400, {
+            ...result,
+            ...(sampleReminderSync ? { sampleReminderSync } : {})
+          });
         }
 
         if (pathname === '/api/open/reminders-settings') {
@@ -465,6 +484,32 @@ export function createBoardServer({
         }
         const body = await readJsonBody(req);
         const out = await controlledUpdate.rollbackUpdate(body);
+        const boardData =
+          typeof aggregator.getFastPublicSnapshot === 'function'
+            ? await aggregator.getFastPublicSnapshot()
+            : await aggregator.getPublicSnapshot({ force: true });
+        return sendJson(res, out.statusCode, { ...out.json, boardData });
+      }
+
+      // 6.4.0 Controlled Task Create (strict CSRF + whitelisted task files + optional authorized Mac Reminder)
+      if (req.method === 'POST' && pathname === '/api/tasks/create') {
+        assertPostGuards(req, true);
+        const rl = checkControlledRateLimit();
+        if (rl.limited) {
+          return sendJson(
+            res,
+            429,
+            {
+              ok: false,
+              code: 'RATE_LIMITED',
+              retryAfterMs: rl.retryAfterSec * 1000,
+              error: '请求过于频繁（429），请稍后重试'
+            },
+            { 'Retry-After': String(rl.retryAfterSec) }
+          );
+        }
+        const body = await readJsonBody(req);
+        const out = await controlledUpdate.createTask(body);
         const boardData =
           typeof aggregator.getFastPublicSnapshot === 'function'
             ? await aggregator.getFastPublicSnapshot()

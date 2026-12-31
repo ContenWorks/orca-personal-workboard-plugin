@@ -2,9 +2,9 @@
 
 在 Orca 侧栏按工作区查看 Markdown 待办，更新进展和处理人，核对草稿后交给本机 Bot。支持关单补录和撤销任务修改。撤销操作不会收回已发送的消息。
 
-**仅限 macOS · 须配对本地 Node.js 服务 · trusted-worker 以当前用户权限运行。** 请先阅读[权限说明](#环境与安全边界)，再按[配置与安装](#配置与安装)启动后端。单独安装插件不会启动服务。
+**仅限 macOS · 须配对本地 Node.js 服务 · trusted-worker 以当前用户权限运行。** 请先阅读[权限说明](#环境与安全边界)，再按[配置与安装](#配置与安装)使用。首次启用市场版时，仅从随插件校验通过的发行制品推进本地初始化与连接（不后台拉取源码、不执行任意 shell，不新增宿主权限）；如本机缺少受信任 Node 20+ 或需要人工确认，面板会明确说明原因并提供一键初始化或手动命令。
 
-[下载 v0.3.11 完整源码](https://github.com/ContenWorks/orca-personal-workboard-plugin/archive/refs/tags/v0.3.11.zip) · [MIT](LICENSE) · 发布者 [ContenWorks](https://github.com/ContenWorks) · [问题与建议](#一起把个人工作看板做得更好)
+[下载 v0.3.12 完整源码](https://github.com/ContenWorks/orca-personal-workboard-plugin/archive/refs/tags/v0.3.12.zip) · [MIT](LICENSE) · 发布者 [ContenWorks](https://github.com/ContenWorks) · [问题与建议](#一起把个人工作看板做得更好)
 
 ![个人工作看板，展示工作区筛选与分页接口回归任务](images/cover.png)
 
@@ -14,7 +14,11 @@
 
 v0.3.10 修复干净 Git 安装首次配置与核验链路：同时支持标准 `Node` 启动模式与可选原生应用（`app`）身份模式，兼容官方 macOS 安装包 Node（`/usr/local/bin/node`，`root` 只读所有权及通用二进制体积）、软链接 Node 及 `node src/server.mjs` / `npm start` 启动方式；在面板内提供分因诊断（未配对、服务未启动、指纹不匹配、端口占用、目录/Node/参数不符、任务目录缺失等）、可复制的最短可执行配对命令与一键重试，并在 `pair.mjs` 新增 `--init-sample`（仅空库或未建库时写入示例「本人」任务，绝不覆盖旧配置或既有待办）与 `--status`（只读核验）。
 
-首次安装推荐从 Orca 插件设置选择 Git URL，粘贴 `https://github.com/ContenWorks/orca-personal-workboard-plugin#v0.3.11`。另需在独立持久目录准备同版本后端并按面板引导或下文执行最短配对。不要同时从 Git 和文件夹安装，也不要直接在 Orca 管理的插件目录内运行后端。
+v0.3.12 候选变更摘要：
+- **标记完成回执自动收起与操作历史**：仅「标记完成」成功且收到写回确认的回执默认约 10 秒后自动收起（焦点在回执内时暂停收起，不抢占其他控件焦点）；任务完成立即生效；失败、部分失败（207 / `PARTIAL_UNDO_FAILED`）、自动回退与待对账（`unknown_receipt`）提示绝不自动隐藏。刷新或重开面板不会把已自动收起的回执弹回，右上角「操作历史」保留全部近期写回记录及可撤销/补写入口，支持键盘 `Tab` 焦点循环与 `Esc` 收起/返回焦点。
+- **市场版首次启用本地初始化与示例引导**：首次启用默认仅从随插件校验过 SHA-256 指纹的发行制品（`local-board-backend/`）部署到 `~/.workboard-live/backend`、复用 `pair.mjs` 配对并启动回环服务（`shell: false`、不后台拉源码、不擅增权限）；老用户升级完整保留既有 `~/.workboard-live/pair.json`、目录、任务与既有提醒，兼容旧版 `v0.3.7–v0.3.11` 已配对后端；仅首次启用且任务目录为空时创建 1 条醒目的「本人」示例任务及对应 1 条 Mac 提醒（重复打开、并发双开、失败重试与升级均不重复）。未授权 Mac 提醒事项时仍可正常使用看板并在顶部提供系统授权入口（系统授权弹窗由安装者批准）。面板内直接展示实际任务位置（`~/...`）及「+ 新建任务」入口，可配合示例体验新建、编辑与完成。
+
+首次安装推荐从 Orca 插件市场或 Git URL 安装 `https://github.com/ContenWorks/orca-personal-workboard-plugin#v0.3.12`。不要同时从 Git 和文件夹安装，也不要直接在 Orca 管理的插件目录内运行后端。
 
 | 安装来源 | 预期身份与处理 |
 |---|---|
@@ -67,24 +71,25 @@ orca plugin test "$PWD"
 
 ## 配置与安装
 
-### 最短首次配置（干净 Git 安装到显示「本人」任务）
+### 市场版首次启用与手动回退
 
-从 Orca 插件设置通过 Git URL 安装 `https://github.com/ContenWorks/orca-personal-workboard-plugin#v0.3.11` 并打开「个人工作看板」后，面板会先检测配对、指纹与服务状态并展示可复制的最短可执行命令（不会自动拉起未确认进程）：
+从 Orca 插件市场或 Git URL 安装并打开「个人工作看板」后：
 
-1. **全新环境（尚未准备持久后端目录与任务库）**——在终端确认并执行（`--init-sample` 仅在 `~/work/WorkboardVault/tasks` 不存在或为空时写入 1 条示例「本人」任务，绝不覆盖已有任务页或旧配置）：
+1. **首次启用自动初始化（macOS + 本机 Node 20+）**：若尚未配对且随包发行制品通过固定 SHA-256 指纹校验，插件会自动将校验通过的后端白名单文件部署到 `~/.workboard-live/backend`（`0700`）、写入 `~/.workboard-live/pair.json`（`0600`）并启动本地回环服务；仅在首次启用且任务目录为空时创建 1 条醒目的「本人」示例任务及 1 条对应 Mac 提醒（未授权提醒时先放行看板并在顶部显示「授权 Mac 提醒事项」入口，授权后自动补同步一次且不重复）。若环境不满足自动启动条件（如缺少 Node 20+、非 macOS 或端口冲突），面板会给出明确原因与「一键初始化并连接」/手动回退命令。
+2. **手动克隆/启动回退（可选）**——在终端确认并执行（`--init-sample` 仅在 `~/work/WorkboardVault/tasks` 不存在或为空时写入 1 条示例「本人」任务，绝不覆盖已有任务页或旧配置）：
 
 ```sh
-git clone --depth 1 --branch v0.3.11 https://github.com/ContenWorks/orca-personal-workboard-plugin.git ~/work/workboard-backend
+git clone --depth 1 --branch v0.3.12 https://github.com/ContenWorks/orca-personal-workboard-plugin.git ~/work/workboard-backend
 cd ~/work/workboard-backend/local-board-backend && node pair.mjs --init-sample && node src/server.mjs
 ```
 
-2. **已有本地后端目录或已有任务库**——在独立持久的 `local-board-backend` 目录执行（如需指定自定义任务库，前置 `BOARD_VAULT_DIR=/你的目录`；已存在任务页时无需 `--init-sample`）：
+3. **已有本地后端目录或已有任务库**——老用户升级完整保留原有 `pair.json`、目录、任务与提醒；如需手动启动自定义任务库，前置 `BOARD_VAULT_DIR=/你的目录`：
 
 ```sh
 cd local-board-backend && node pair.mjs && node src/server.mjs
 ```
 
-3. 终端显示 `listening on http://127.0.0.1:4318/` 后，回到 Orca 面板点击 **「重新检测并连接」**，即可直接查看「总览」与「本人」视图中的待办任务（示例中可搜索「验证本地看板」，显示等待「示例输入」、下一步「检查显示」）。
+4. 面板顶部会展示实际任务目录（如 `~/work/WorkboardVault/tasks`）、「打开目录 ↗」、「+ 新建任务」与「操作历史」入口，可直接体验新建、编辑与标记完成。
 
 > 可随时在另一个终端运行 `node pair.mjs --status` 只读检查配对、指纹与任务目录状态，或用 `curl -fsS http://127.0.0.1:4318/api/health` 检查服务健康。按 `Ctrl+C` 停止服务；停机后面板会明确区分「服务未启动」与「指纹/身份不符」，再次运行 `node src/server.mjs` 后点「重新检测并连接」即可恢复，无需重新配对。
 

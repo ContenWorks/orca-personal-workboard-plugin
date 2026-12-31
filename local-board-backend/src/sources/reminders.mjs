@@ -220,6 +220,20 @@ export async function readMacReminders({
       reminders: []
     };
   }
+  if (process.env.WORKBOARD_DISABLE_REAL_REMINDERS === '1' && execFn === execFileAsync) {
+    return {
+      status: {
+        state: 'permission_denied',
+        label: '未授权',
+        authStatus: 0,
+        canRequestNativeAuth: true,
+        message: 'Mac 提醒尚未授权（测试隔离模式未访问本机真实提醒）',
+        updatedAt: now.toISOString(),
+        durationMs: Date.now() - started
+      },
+      reminders: []
+    };
+  }
 
   try {
     const useNativeApp = Boolean(process.env.BOARD_APP_LAUNCHED === '1') && fs.existsSync(APP_EXECUTABLE_PATH) && execFn === execFileAsync;

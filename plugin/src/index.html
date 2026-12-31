@@ -2,15 +2,17 @@
 <html lang="zh-CN"><head><meta charset="utf-8"><title>个人工作看板</title>
 <style>@style</style></head>
 <body>
-<header><h1>个人工作看板</h1><span id="source">加载中</span><button id="reload" type="button">刷新</button></header>
-<p class="hint">0.3.11 · 按工作区查看任务，更新进展或将草稿发给本机助手。</p>
+<header><h1>个人工作看板</h1><span id="source">加载中</span><div class="header-actions"><button id="history-btn" type="button" aria-haspopup="dialog" aria-label="操作历史">操作历史<span id="history-count" class="count-pill" hidden></span></button><button id="reload" type="button">刷新</button></div></header>
+<p class="hint">0.3.12 · 按工作区查看任务，新建或更新进展，或将草稿发给本机助手。</p>
 <div class="tools"><label for="workspace">工作区</label><select id="workspace" disabled><option value="">全局 · 全部任务</option></select><button id="reset" type="button">重置</button></div>
 <div class="search-row"><input id="search" type="text" placeholder="搜索标题、案由、进展、处理人或文件…" aria-label="搜索任务"><button id="search-clear" type="button" hidden>清空</button></div>
 <div id="selection" aria-live="polite"></div>
 <div role="status" id="notice"></div>
 <section id="setup-guide" class="setup-guide" hidden aria-live="polite"></section>
+<section id="reminders-bar" class="reminders-bar" hidden aria-live="polite"></section>
 <section id="recovery-bar" class="recovery-bar" hidden aria-live="polite"></section>
 <section id="board" hidden>
+<div id="task-meta-bar" class="task-meta-bar" hidden></div>
 <div id="overview"><div id="total"></div><nav aria-label="期限和状态"></nav></div>
 <div id="views" role="group" aria-label="视角"></div>
 <div class="tools"><strong id="heading"></strong><button id="clear" type="button">清除筛选</button></div>

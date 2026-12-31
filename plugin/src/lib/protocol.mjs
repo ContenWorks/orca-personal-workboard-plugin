@@ -1,10 +1,14 @@
 import { createHash, randomBytes } from 'node:crypto'
 
-export const PLUGIN_VERSION = '0.3.11'
+export const PLUGIN_VERSION = '0.3.12'
 export const SCHEMA_VERSION = 2
+export const MARK_DONE_RECEIPT_AUTO_COLLAPSE_MS = 10_000
 
 export const BOARD_DIAGNOSTIC_REASONS = Object.freeze([
   'platform_unsupported',
+  'node_not_found',
+  'packaged_backend_unavailable',
+  'bootstrap_failed',
   'pair_missing',
   'pair_unsafe_permissions',
   'pair_invalid',
@@ -27,18 +31,24 @@ export const BOARD_DIAGNOSTIC_REASONS = Object.freeze([
 
 export const ALLOWED_RPC_METHODS = Object.freeze([
   'board.read',
+  'board.bootstrap',
   'health.capabilities',
   'session.open',
   'macHome.preview',
   'macHome.send',
   'macHome.readback',
   'macHome.open',
+  'task.create',
+  'task.location.open',
   'task.glance.save',
   'task.update.preview',
   'task.update.apply',
   'task.update.retrySide',
   'task.update.rollback',
-  'task.update.undo'
+  'task.update.undo',
+  'ops.receipt.dismiss',
+  'reminders.requestAuth',
+  'reminders.openSettings'
 ])
 
 export const ALLOWED_GLANCE_FIELDS = Object.freeze(['setWaitingFor', 'setNextAfterCondition'])
@@ -375,4 +385,53 @@ export function validateTaskUpdatePatch(patch) {
     clean.setActionState = 'keep'
   }
   return clean
+}
+
+export function validateTaskCreateInput(input) {
+  assertAllowedKeys(
+    input,
+    ['title', 'file', 'project', 'owner', 'dueDate', 'waitingFor', 'nextAfterCondition', 'syncReminder', 'idempotencyKey'],
+    'task.create'
+  )
+  const title = sanitizeSingleLine(input.title, 200)
+  if (!title) {
+    throw makeCodedError('EMPTY_TITLE', '请填写任务标题', { statusCode: 400 })
+  }
+  if (/\[\[|\]\(/.test(title)) {
+    throw makeCodedError('INVALID_TITLE', '任务标题请填写纯文本，不要包含 Markdown 链接语法', { statusCode: 400 })
+  }
+  const fileRaw = input.file === undefined || input.file === null || input.file === '' ? 'demo-a.md' : String(input.file).trim()
+  if (!/^[A-Za-z0-9._\u4e00-\u9fa5-]{1,80}\.md$/i.test(fileRaw) || fileRaw === 'README.md' || fileRaw === 'project-task-context.md' || fileRaw.includes('..')) {
+    throw makeCodedError('INVALID_FILE', '目标任务文件名无效', { statusCode: 400 })
+  }
+  const project = input.project ? sanitizeSingleLine(input.project, 80) : ''
+  const owner = input.owner ? sanitizeSingleLine(input.owner, 80) : '本人'
+  let dueDate = null
+  if (input.dueDate !== undefined && input.dueDate !== null && String(input.dueDate).trim() !== '') {
+    const ymd = String(input.dueDate).trim()
+    if (!isValidCalendarYmd(ymd)) {
+      throw makeCodedError('INVALID_DUE_DATE', '截止日期格式无效，须为有效 YYYY-MM-DD', { statusCode: 400 })
+    }
+    dueDate = ymd
+  }
+  const waitingFor = input.waitingFor ? validateGlanceFieldValue('setWaitingFor', input.waitingFor) : ''
+  const nextAfterCondition = input.nextAfterCondition
+    ? validateGlanceFieldValue('setNextAfterCondition', input.nextAfterCondition)
+    : ''
+  const syncReminder = Boolean(input.syncReminder === true)
+  const idempotencyKey = input.idempotencyKey
+    ? assertBoundedString(input.idempotencyKey, { name: 'idempotencyKey', min: 6, max: 64, pattern: SAFE_ID_RE })
+    : generateOpaqueId('tcr', 8)
+
+  return {
+    title,
+    file: fileRaw,
+    project,
+    owner: owner || '本人',
+    dueDate,
+    waitingFor,
+    nextAfterCondition,
+    syncReminder,
+    idempotencyKey
+  }
 }

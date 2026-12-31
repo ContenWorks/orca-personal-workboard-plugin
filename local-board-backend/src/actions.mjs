@@ -1202,6 +1202,18 @@ export function createJumpActions({
     return { ok: true, message: '已在 Mac 提醒事项中定位该提醒' };
   }
 
+  async function openTasksDir() {
+    if (process.platform !== 'darwin' && execFn === execFileAsync) {
+      return { ok: false, statusCode: 400, error: '当前非 macOS 环境，无法自动打开本地任务目录' };
+    }
+    if (!fs.existsSync(tasksDir)) {
+      return { ok: false, statusCode: 404, error: '任务目录尚未创建，请先初始化或新建一条任务' };
+    }
+    const realRoot = fs.realpathSync(tasksDir);
+    await execFn('open', [realRoot], { timeout: 5000 });
+    return { ok: true, message: '已在访达中打开任务目录' };
+  }
+
   async function requestRemindersAuth() {
     if (requestAuthFn) return requestAuthFn();
     return requestMacRemindersAuth({ execFn });
@@ -1324,6 +1336,7 @@ export function createJumpActions({
     readbackMacHomeDispatch,
     copyDraft: copyFn,
     openReminder,
+    openTasksDir,
     requestRemindersAuth,
     openRemindersSettings
   };

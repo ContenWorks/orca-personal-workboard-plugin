@@ -230,12 +230,12 @@ test('Clean Git install path end-to-end (real lsof/ps/socket + default Node mode
       assertStrictJsonValue(board, 'board.read(node-mode)')
       assert.equal(board.error, undefined)
       assert.equal(board.identityMode, 'node')
-      const myTask = board.rows.find((r) => r.title === '验证本地看板')
+      const myTask = board.rows.find((r) => r.title === '【示例任务】验证本地看板：体验新建、编辑与标记完成')
       assert.ok(myTask, 'First-time user must see initialized starter task immediately')
       assert.equal(myTask.owner, 'me')
       assert.equal(myTask.who, '本人')
-      assert.equal(myTask.waiting, '示例输入')
-      assert.equal(myTask.next, '检查显示')
+      assert.equal(myTask.waiting, '体验点击「新建任务」或直接修改本条内容')
+      assert.equal(myTask.next, '试试「更新任务」和「完成…」（完成后可在 10 秒内或「操作历史」撤销）')
       assertNoHostPathLeak(board, [tmpHome, backendCopy, vaultDir])
 
       // Verify write + undo ALSO work in default Node mode via real postLoopbackBoardAction!
@@ -276,7 +276,7 @@ test('Clean Git install path end-to-end (real lsof/ps/socket + default Node mode
     try {
       const recovered = await rt.handlers['board.read']({ force: true })
       assert.equal(recovered.error, undefined)
-      assert.equal(recovered.rows.some((r) => r.title === '验证本地看板' && r.owner === 'me'), true)
+      assert.equal(recovered.rows.some((r) => r.title === '【示例任务】验证本地看板：体验新建、编辑与标记完成' && r.owner === 'me'), true)
     } finally {
       await proc.stop()
     }
@@ -529,7 +529,7 @@ test('Wrong identity & security fail-closed matrix: tampered server, missing dir
       })
       const rRecovered = await rt.handlers['board.read']({ force: true })
       assert.equal(rRecovered.error, undefined)
-      assert.equal(rRecovered.rows.some((r) => r.title === '验证本地看板' && r.owner === 'me'), true)
+      assert.equal(rRecovered.rows.some((r) => r.title === '【示例任务】验证本地看板：体验新建、编辑与标记完成' && r.owner === 'me'), true)
     } finally {
       await procA.stop()
     }
@@ -597,6 +597,11 @@ function createMinimalPanelDom() {
       if (k === 'id') this.id = String(v)
       if (k === 'hidden') this.hidden = true
       if (k === 'disabled') this.disabled = true
+    }
+    removeAttribute(k) {
+      this.attrs.delete(k)
+      if (k === 'hidden') this.hidden = false
+      if (k === 'disabled') this.disabled = false
     }
     getAttribute(k) { return this.attrs.get(k) ?? null }
     append(...nodes) {
@@ -677,14 +682,16 @@ function createMinimalPanelDom() {
   }
 
   const header = make('header')
-  header.append(make('h1'), make('span', 'source'), make('button', 'reload'))
+  const historyBtn = make('button', 'history-btn')
+  historyBtn.append(make('span', 'history-count', 'count-pill'))
+  header.append(make('h1'), make('span', 'source'), historyBtn, make('button', 'reload'))
   const ws = make('select', 'workspace')
   const nav = make('nav')
   const board = make('section', 'board')
   board.hidden = true
   const overview = make('div', 'overview')
   overview.append(make('div', 'total'), nav)
-  board.append(overview, make('div', 'views'), make('strong', 'heading'), make('button', 'clear'), make('main'))
+  board.append(make('div', 'task-meta-bar', 'task-meta-bar'), overview, make('div', 'views'), make('strong', 'heading'), make('button', 'clear'), make('main'))
 
   const sheet = make('section', 'sheet')
   sheet.hidden = true
@@ -729,6 +736,7 @@ function createMinimalPanelDom() {
     make('div', 'selection'),
     make('div', 'notice'),
     make('section', 'setup-guide', 'setup-guide'),
+    make('section', 'reminders-bar', 'reminders-bar'),
     make('section', 'recovery-bar', 'recovery-bar'),
     board,
     sheet,
@@ -743,6 +751,7 @@ function createMinimalPanelDom() {
     createElement: (tag) => new FakeEl(tag),
     createTextNode: (t) => ({ textContent: String(t), isText: true }),
     querySelector: (sel) => root.querySelector(sel),
+    querySelectorAll: (sel) => root.querySelectorAll(sel),
     addEventListener() {},
     execCommand: () => true
   }
@@ -767,7 +776,7 @@ test('Built panel/index.html renders per-cause onboarding guide, copyable shorte
       diagnostic: {
         reason: 'pair_missing',
         stage: 'pair',
-        pluginVersion: '0.3.11',
+        pluginVersion: '0.3.12',
         serverHashShort: SHORT_SERVER_HASH,
         port: 4318,
         pairChecked: true,
@@ -783,7 +792,7 @@ test('Built panel/index.html renders per-cause onboarding guide, copyable shorte
       diagnostic: {
         reason: 'service_not_running',
         stage: 'service',
-        pluginVersion: '0.3.11',
+        pluginVersion: '0.3.12',
         serverHashShort: SHORT_SERVER_HASH,
         port: 4318,
         pairChecked: true,
@@ -799,7 +808,7 @@ test('Built panel/index.html renders per-cause onboarding guide, copyable shorte
       diagnostic: {
         reason: 'server_hash_mismatch',
         stage: 'fingerprint',
-        pluginVersion: '0.3.11',
+        pluginVersion: '0.3.12',
         serverHashShort: SHORT_SERVER_HASH,
         port: 4318,
         pairChecked: true,
@@ -815,7 +824,7 @@ test('Built panel/index.html renders per-cause onboarding guide, copyable shorte
       diagnostic: {
         reason: 'vault_missing',
         stage: 'source',
-        pluginVersion: '0.3.11',
+        pluginVersion: '0.3.12',
         serverHashShort: SHORT_SERVER_HASH,
         port: 4318,
         pairChecked: true,
@@ -916,7 +925,7 @@ test('Built panel/index.html renders per-cause onboarding guide, copyable shorte
     orca: {
       plugin: {
         request: async (name) => {
-          if (name === 'health.capabilities') return { ok: true, version: '0.3.11' }
+          if (name === 'health.capabilities') return { ok: true, version: '0.3.12' }
           if (name === 'board.read') {
             const next = responses[Math.min(callIdx++, responses.length - 1)]
             return structuredClone(next)
@@ -1002,7 +1011,7 @@ test('Built panel/index.html renders per-cause onboarding guide, copyable shorte
   guide.querySelector('#setup-retry').onclick()
   await flush()
   assert.equal(document.querySelector('#source').textContent, '指纹不匹配')
-  assert.match(guide.textContent, /指纹与插件 v0\.3\.11 不一致/)
+  assert.match(guide.textContent, /指纹与插件 v0\.3\.12 不一致/)
   assert.match(guide.textContent, new RegExp(SHORT_SERVER_HASH.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
 
   // 4. Retry -> vault_missing
