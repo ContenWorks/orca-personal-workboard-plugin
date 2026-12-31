@@ -24,7 +24,7 @@ import {
   probeRemindersAuthStatus
 } from './src/writes/reminders-writer.mjs'
 
-export const PINNED_SERVER_HASH = 'a2efd7824d9895c0dfe58eab11e915c5e8fa13a60d88718d046426d4d427d4af'
+export const PINNED_SERVER_HASH = '0fc3706ae113c8cb73933053297a2bac7c0110e5a4381cfd11ebb041b2042498'
 const MAX_SERVER_BYTES = 160 * 1024 * 1024
 const MAX_NODE_BYTES = 512 * 1024 * 1024
 const BOOTSTRAP_LOCK_STALE_MS = 30_000
@@ -777,6 +777,10 @@ export async function syncDeferredSampleReminder({
     return { synced: false, reason: 'no_first_run_record' }
   }
   const safePairDir = ensurePrivatePairDir(home)
+  const quickRec = readPrivateJson(safePairDir, 'first-run.json')
+  if (!quickRec || quickRec.sampleCreated !== true || quickRec.sampleReminderState !== 'deferred_unauthorized') {
+    return { synced: false, reason: quickRec?.sampleReminderState || 'not_deferred' }
+  }
   return withBootstrapLock(safePairDir, async () => {
     const rec = readPrivateJson(safePairDir, 'first-run.json')
     if (!rec || rec.sampleCreated !== true || rec.sampleReminderState !== 'deferred_unauthorized') {

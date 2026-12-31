@@ -133,6 +133,34 @@ export function createBoardServer({
 
   const controlledWriteTimestamps = [];
   let forceNextControlled429 = false;
+  let deferredSampleSyncInflight = null;
+
+  async function maybeSyncDeferredSampleAfterAuth(snapshotData) {
+    if (typeof syncDeferredSampleReminderFn !== 'function') return snapshotData;
+    const remState = snapshotData?.sources?.reminders?.state;
+    const remAuthStatus = snapshotData?.sources?.reminders?.authStatus;
+    if (remState !== 'ok' && remAuthStatus !== 3) return snapshotData;
+
+    try {
+      if (!deferredSampleSyncInflight) {
+        deferredSampleSyncInflight = Promise.resolve()
+          .then(() => syncDeferredSampleReminderFn())
+          .finally(() => {
+            deferredSampleSyncInflight = null;
+          });
+      }
+      const syncRes = await deferredSampleSyncInflight;
+      if (syncRes && syncRes.synced === true) {
+        if (typeof aggregator.invalidateCache === 'function') aggregator.invalidateCache();
+        return typeof aggregator.getFastPublicSnapshot === 'function'
+          ? await aggregator.getFastPublicSnapshot()
+          : await aggregator.getPublicSnapshot({ force: true });
+      }
+    } catch {
+      // Best-effort deferred sample sync must never break board reads
+    }
+    return snapshotData;
+  }
 
   function checkControlledRateLimit() {
     if (forceNextControlled429) {
@@ -231,7 +259,8 @@ export function createBoardServer({
       // 3. Main board snapshot API (GET only; issues session CSRF token for same-origin writes)
       if (req.method === 'GET' && pathname === '/api/board') {
         const force = parsedUrl.searchParams.get('refresh') === '1';
-        const data = await aggregator.getPublicSnapshot({ force });
+        let data = await aggregator.getPublicSnapshot({ force });
+        data = await maybeSyncDeferredSampleAfterAuth(data);
         return sendJson(res, 200, {
           ok: true,
           csrfToken,

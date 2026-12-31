@@ -355,7 +355,7 @@ document.addEventListener('keydown', (event) => {
     const opId = receiptBox ? receiptBox.getAttribute('data-receipt-op') : ''
     if (opId) {
       for (const [rKey, rec] of cardReceipts.entries()) {
-        if (rec.opId === opId && !rec.partialFailed) {
+        if (rec.opId === opId && isDismissibleReceipt(rec)) {
           event.preventDefault()
           void collapseReceipt(rKey, opId, { reason: 'manual', restoreFocusToHistory: true })
           break
@@ -381,18 +381,38 @@ document.addEventListener('focusout', () => {
   }, 0)
 })
 
-function isAutoCollapsibleReceipt(rec) {
+function isDismissibleReceipt(rec) {
   return Boolean(
     rec &&
       rec.opId &&
       rec.tone === 'ok' &&
-      rec.isMarkDone === true &&
-      rec.writeConfirmed === true &&
       !rec.partialFailed &&
       !rec.rolledBack &&
-      typeof rec.autoDismissAt === 'string' &&
-      Number.isFinite(Date.parse(rec.autoDismissAt))
+      !rec.retrySide &&
+      !rec.canRollback
   )
+}
+
+function isAutoCollapsibleReceipt(rec) {
+  return Boolean(
+    isDismissibleReceipt(rec) &&
+      rec.isMarkDone === true &&
+      rec.writeConfirmed === true &&
+      ((typeof rec.autoDismissAt === 'string' && Number.isFinite(Date.parse(rec.autoDismissAt))) ||
+        (Number.isFinite(rec.visibleDeadlineMs) && rec.visibleDeadlineMs > 0) ||
+        (rec.awaitingVisible === true && Number.isFinite(rec.autoDismissMs) && rec.autoDismissMs > 0))
+  )
+}
+
+function markReceiptVisibleAndSchedule(receiptKey, rec) {
+  if (!rec || !rec.opId || !isAutoCollapsibleReceipt(rec)) return
+  if (rec.freshInSession && rec.awaitingVisible) {
+    const durationMs = Number.isFinite(rec.autoDismissMs) && rec.autoDismissMs > 0 ? rec.autoDismissMs : 10_000
+    rec.awaitingVisible = false
+    rec.visibleDeadlineMs = Date.now() + durationMs
+    clearReceiptAutoTimer(rec.opId)
+    scheduleAutoCollapseTimers()
+  }
 }
 
 function isFocusInsideReceipt(opId) {
@@ -440,7 +460,7 @@ function updateHistoryButton() {
 async function collapseReceipt(receiptKey, opId, { reason = 'auto', restoreFocusToHistory = false } = {}) {
   const rec = cardReceipts.get(receiptKey)
   if (!rec || (opId && rec.opId !== opId)) return
-  if (rec.partialFailed) return
+  if (!isDismissibleReceipt(rec)) return
   const effectiveOpId = rec.opId
   if (effectiveOpId) {
     clearReceiptAutoTimer(effectiveOpId)
@@ -492,8 +512,12 @@ function scheduleAutoCollapseTimers() {
   for (const [rKey, rec] of cardReceipts.entries()) {
     if (!isAutoCollapsibleReceipt(rec)) continue
     validAutoOpIds.add(rec.opId)
+    // Hold timer until receipt is actually rendered visibly in DOM (slow refresh NEVER eats the 10s window!)
+    if (rec.awaitingVisible) continue
     if (receiptAutoTimers.has(rec.opId) || pausedAutoCollapseOps.has(rec.opId)) continue
-    const delayMs = Math.max(0, Date.parse(rec.autoDismissAt) - Date.now())
+    const targetMs = Number.isFinite(rec.visibleDeadlineMs) ? rec.visibleDeadlineMs : Date.parse(rec.autoDismissAt)
+    if (!Number.isFinite(targetMs)) continue
+    const delayMs = Math.max(0, targetMs - Date.now())
     const opId = rec.opId
     const timer = setTimeout(() => {
       receiptAutoTimers.delete(opId)
@@ -510,6 +534,28 @@ function scheduleAutoCollapseTimers() {
   for (const opId of [...receiptAutoTimers.keys()]) {
     if (!validAutoOpIds.has(opId)) clearReceiptAutoTimer(opId)
   }
+}
+
+function applyFastBoardUpdate(boardPayload) {
+  if (!boardPayload || boardPayload.error) return false
+  data = boardPayload
+  syncDurableReceiptsFromBoard(data)
+  renderWorkspaceOptions()
+  const lost = workspace && !data.options.some((w) => w.key === workspace)
+  if (lost) {
+    workspace = ''
+    view = 0
+    filter = -1
+  }
+  selector.value = workspace
+  $('#selection').textContent = workspace
+    ? '手动 · ' + (selector.selectedOptions[0]?.textContent || '')
+    : data.options.length
+      ? '全局 · 可选 ' + data.options.length + ' 个已关联工作区'
+      : '全局 · 暂无可核实的关联工作区'
+  render()
+  setNotice(`快照 · ${new Date(data.at).toLocaleString('zh-CN', { hour12: false })}`)
+  return true
 }
 
 function setCardReceipt(receiptKey, receipt, { skipRender = false } = {}) {
@@ -541,15 +587,21 @@ function syncDurableReceiptsFromBoard(boardData) {
     activeByKey.set(item.receiptKey, item)
     const existing = cardReceipts.get(item.receiptKey)
     if (!existing || !existing.opId || existing.opId === item.opId || item.partialFailed) {
+      const sameOp = Boolean(existing && existing.opId === item.opId)
+      const preserveLocalErr = Boolean(sameOp && !item.partialFailed && existing.tone === 'err')
       cardReceipts.set(item.receiptKey, {
         receiptKey: item.receiptKey,
         taskTitle: item.taskTitle,
-        tone: item.tone || (item.partialFailed ? 'warn' : 'ok'),
-        text: item.text || '',
+        tone: preserveLocalErr ? existing.tone : item.tone || (item.partialFailed ? 'warn' : 'ok'),
+        text: preserveLocalErr ? existing.text : item.text || '',
         opId: item.opId,
-        isMarkDone: Boolean(item.isMarkDone),
-        writeConfirmed: Boolean(item.writeConfirmed),
-        autoDismissAt: item.autoDismissAt || null,
+        isMarkDone: preserveLocalErr ? false : Boolean(item.isMarkDone),
+        writeConfirmed: preserveLocalErr ? false : Boolean(item.writeConfirmed),
+        autoDismissAt: preserveLocalErr ? null : item.autoDismissAt || null,
+        autoDismissMs: sameOp && !preserveLocalErr ? existing.autoDismissMs || null : null,
+        freshInSession: sameOp && !preserveLocalErr ? Boolean(existing.freshInSession) : false,
+        awaitingVisible: sameOp && !preserveLocalErr ? Boolean(existing.awaitingVisible) : false,
+        visibleDeadlineMs: sameOp && !preserveLocalErr ? existing.visibleDeadlineMs || null : null,
         partialFailed: Boolean(item.partialFailed),
         failedSide: item.failedSide || null,
         retrySide: item.canRetrySide ? { opId: item.opId, onlySide: item.failedSide || 'reminders' } : null,
@@ -561,6 +613,14 @@ function syncDurableReceiptsFromBoard(boardData) {
 
   for (const [rKey, rec] of [...cardReceipts.entries()]) {
     if (!rec.opId || activeByKey.has(rKey)) continue
+    // Protect freshly confirmed mark-done receipts awaiting slow refresh render or still inside their 10s visible window!
+    if (
+      rec.freshInSession &&
+      isAutoCollapsibleReceipt(rec) &&
+      (rec.awaitingVisible || (Number.isFinite(rec.visibleDeadlineMs) && Date.now() < rec.visibleDeadlineMs))
+    ) {
+      continue
+    }
     if (
       dismissedRecoveryOps.has(rec.opId) ||
       (rec.isMarkDone && rec.writeConfirmed && !rec.partialFailed)
@@ -1303,21 +1363,32 @@ function openTaskEditSheet(row, triggerEl = null) {
               if (ap.opId) dismissedRecoveryOps.delete(ap.opId)
               const msg = ap.error || ap.message || (ap.ok ? '写回成功' : '部分写回失败')
               showToast(msg, ap.ok ? 'ok' : 'warn')
-              setCardReceipt(row.receiptKey, {
-                taskTitle: row.title,
-                tone: ap.ok ? 'ok' : 'warn',
-                text: msg,
-                opId: ap.opId || null,
-                isMarkDone: Boolean(ap.isMarkDone),
-                writeConfirmed: Boolean(ap.writeConfirmed),
-                autoDismissAt: ap.autoDismissAt || null,
-                partialFailed: Boolean(ap.partialFailed),
-                failedSide: ap.failedSide || null,
-                retrySide: ap.retrySide || null,
-                canRollback: Boolean(ap.canRollback),
-                canUndo: Boolean(ap.canUndo)
-              })
-              await refresh(true)
+              const isFreshMarkDone = Boolean(ap.ok && ap.isMarkDone && ap.writeConfirmed && !ap.partialFailed)
+              setCardReceipt(
+                row.receiptKey,
+                {
+                  taskTitle: row.title,
+                  tone: ap.ok ? 'ok' : 'warn',
+                  text: msg,
+                  opId: ap.opId || null,
+                  isMarkDone: Boolean(ap.isMarkDone),
+                  writeConfirmed: Boolean(ap.writeConfirmed),
+                  autoDismissAt: ap.autoDismissAt || null,
+                  autoDismissMs: Number.isFinite(ap.autoDismissMs) && ap.autoDismissMs > 0 ? ap.autoDismissMs : null,
+                  freshInSession: isFreshMarkDone,
+                  awaitingVisible: isFreshMarkDone,
+                  visibleDeadlineMs: null,
+                  partialFailed: Boolean(ap.partialFailed),
+                  failedSide: ap.failedSide || null,
+                  retrySide: ap.retrySide || null,
+                  canRollback: Boolean(ap.canRollback),
+                  canUndo: Boolean(ap.canUndo)
+                },
+                { skipRender: true }
+              )
+              if (!applyFastBoardUpdate(ap.board)) {
+                await refresh(true)
+              }
             } catch (err) {
               const msg = `写回异常：${err?.message || err}`
               statusBox.className = 'err-text'
@@ -1878,21 +1949,32 @@ function openCloseoutSheet(initialRow, { mode = 'close', triggerEl = null } = {}
       if (ap.opId) dismissedRecoveryOps.delete(ap.opId)
       const msg = ap.error || ap.message || (ap.ok ? '已保存并完成' : '部分写回失败')
       showToast(msg, ap.ok ? 'ok' : 'warn')
-      setCardReceipt(row.receiptKey, {
-        taskTitle: row.title,
-        tone: ap.ok ? 'ok' : 'warn',
-        text: msg,
-        opId: ap.opId || null,
-        isMarkDone: Boolean(ap.isMarkDone),
-        writeConfirmed: Boolean(ap.writeConfirmed),
-        autoDismissAt: ap.autoDismissAt || null,
-        partialFailed: Boolean(ap.partialFailed),
-        failedSide: ap.failedSide || null,
-        retrySide: ap.retrySide || null,
-        canRollback: Boolean(ap.canRollback),
-        canUndo: Boolean(ap.canUndo)
-      })
-      await refresh(true)
+      const isFreshMarkDone = Boolean(ap.ok && ap.isMarkDone && ap.writeConfirmed && !ap.partialFailed)
+      setCardReceipt(
+        row.receiptKey,
+        {
+          taskTitle: row.title,
+          tone: ap.ok ? 'ok' : 'warn',
+          text: msg,
+          opId: ap.opId || null,
+          isMarkDone: Boolean(ap.isMarkDone),
+          writeConfirmed: Boolean(ap.writeConfirmed),
+          autoDismissAt: ap.autoDismissAt || null,
+          autoDismissMs: Number.isFinite(ap.autoDismissMs) && ap.autoDismissMs > 0 ? ap.autoDismissMs : null,
+          freshInSession: isFreshMarkDone,
+          awaitingVisible: isFreshMarkDone,
+          visibleDeadlineMs: null,
+          partialFailed: Boolean(ap.partialFailed),
+          failedSide: ap.failedSide || null,
+          retrySide: ap.retrySide || null,
+          canRollback: Boolean(ap.canRollback),
+          canUndo: Boolean(ap.canUndo)
+        },
+        { skipRender: true }
+      )
+      if (!applyFastBoardUpdate(ap.board)) {
+        await refresh(true)
+      }
     } catch (err) {
       renderStatusError(`写回异常：${err?.message || err}`)
     } finally {
@@ -2029,6 +2111,10 @@ async function handleReceiptAction(receiptKey, kind, receipt, { fromHistory = fa
         isMarkDone: false,
         writeConfirmed: false,
         autoDismissAt: null,
+        autoDismissMs: null,
+        freshInSession: false,
+        awaitingVisible: false,
+        visibleDeadlineMs: null,
         partialFailed: isPartialUndo ? true : receipt.partialFailed,
         retrySide: isPartialUndo ? null : receipt.retrySide,
         canRollback: res?.canRollback === false || isPartialUndo ? false : receipt.canRollback,
@@ -2043,26 +2129,48 @@ async function handleReceiptAction(receiptKey, kind, receipt, { fromHistory = fa
     }
     const msg = res.message || '操作已完成'
     showToast(msg, 'ok')
-    setCardReceipt(receiptKey, {
-      taskTitle: receipt.taskTitle,
-      tone: 'ok',
-      text: msg,
-      opId: res.opId || null,
-      isMarkDone: Boolean(res.isMarkDone),
-      writeConfirmed: Boolean(res.writeConfirmed),
-      autoDismissAt: res.autoDismissAt || null,
-      partialFailed: false,
-      failedSide: null,
-      canUndo: Boolean(res.canUndo),
-      canRollback: false,
-      retrySide: null
-    })
-    await refresh(true)
+    const isFreshMarkDone = Boolean(res.isMarkDone && res.writeConfirmed)
+    setCardReceipt(
+      receiptKey,
+      {
+        taskTitle: receipt.taskTitle,
+        tone: 'ok',
+        text: msg,
+        opId: res.opId || null,
+        isMarkDone: Boolean(res.isMarkDone),
+        writeConfirmed: Boolean(res.writeConfirmed),
+        autoDismissAt: res.autoDismissAt || null,
+        autoDismissMs: Number.isFinite(res.autoDismissMs) && res.autoDismissMs > 0 ? res.autoDismissMs : null,
+        freshInSession: isFreshMarkDone,
+        awaitingVisible: isFreshMarkDone,
+        visibleDeadlineMs: null,
+        partialFailed: false,
+        failedSide: null,
+        canUndo: Boolean(res.canUndo),
+        canRollback: false,
+        retrySide: null
+      },
+      { skipRender: Boolean(res.board && !res.board.error) }
+    )
+    if (!applyFastBoardUpdate(res.board)) {
+      await refresh(true)
+    }
     if (activeSheetKind === 'history') renderHistorySheetBody()
   } catch (err) {
     const msg = `执行异常：${err?.message || err}`
     showToast(msg, 'err')
-    setCardReceipt(receiptKey, { ...receipt, tone: 'err', isMarkDone: false, writeConfirmed: false, autoDismissAt: null, text: msg })
+    setCardReceipt(receiptKey, {
+      ...receipt,
+      tone: 'err',
+      isMarkDone: false,
+      writeConfirmed: false,
+      autoDismissAt: null,
+      autoDismissMs: null,
+      freshInSession: false,
+      awaitingVisible: false,
+      visibleDeadlineMs: null,
+      text: msg
+    })
   }
 }
 
@@ -2523,8 +2631,9 @@ function renderRecoveryBar(visibleReceiptKeys) {
   const items = []
   for (const [rKey, rec] of cardReceipts.entries()) {
     if (!rec.opId) continue
-    if (dismissedRecoveryOps.has(rec.opId) && !rec.partialFailed) continue
-    const hasAction = Boolean(rec.retrySide || rec.canRollback || rec.canUndo)
+    const dismissible = isDismissibleReceipt(rec)
+    if (dismissedRecoveryOps.has(rec.opId) && dismissible) continue
+    const hasAction = Boolean(rec.retrySide || rec.canRollback || rec.canUndo || !dismissible)
     if (!hasAction) continue
     if (rec.partialFailed || !lastVisibleReceiptKeys.has(rKey)) {
       items.push({ rKey, rec })
@@ -2539,7 +2648,9 @@ function renderRecoveryBar(visibleReceiptKeys) {
   bar.hidden = false
   bar.replaceChildren(
     ...items.map(({ rKey, rec }) => {
+      markReceiptVisibleAndSchedule(rKey, rec)
       const autoCollapsible = isAutoCollapsibleReceipt(rec)
+      const dismissible = isDismissibleReceipt(rec)
       const btns = []
       if (rec.retrySide && rec.opId) {
         btns.push(
@@ -2570,7 +2681,7 @@ function renderRecoveryBar(visibleReceiptKeys) {
           })
         )
       }
-      if (!rec.partialFailed && rec.opId) {
+      if (dismissible) {
         btns.push(
           el('button', {
             type: 'button',
@@ -2579,12 +2690,25 @@ function renderRecoveryBar(visibleReceiptKeys) {
           })
         )
       }
+      const badgeCls = rec.partialFailed
+        ? 'badge warn'
+        : rec.tone === 'err'
+          ? 'badge danger'
+          : rec.tone === 'warn'
+            ? 'badge warn'
+            : 'badge'
+      const badgeText = rec.partialFailed
+        ? '待恢复 · 部分失败'
+        : rec.tone === 'err'
+          ? '操作失败 · 待处理'
+          : rec.tone === 'warn'
+            ? '待核对提示'
+            : rec.isMarkDone
+              ? '已完成 · 可撤销'
+              : '可撤销回执'
       return el('div', { className: 'recovery-item', 'data-receipt-op': rec.opId }, [
         el('div', {}, [
-          el('span', {
-            className: rec.partialFailed ? 'badge warn' : 'badge',
-            text: rec.partialFailed ? '待恢复 · 部分失败' : rec.isMarkDone ? '已完成 · 可撤销' : '可撤销回执'
-          }),
+          el('span', { className: badgeCls, text: badgeText }),
           ' ',
           el('strong', { text: rec.taskTitle ? `${rec.taskTitle.slice(0, 28)}：` : '' }),
           el('span', { text: rec.text })
@@ -2592,7 +2716,7 @@ function renderRecoveryBar(visibleReceiptKeys) {
         autoCollapsible
           ? el('div', { className: 'receipt-hint', text: '约 10 秒自动收起，收起后仍可在右上角「操作历史」撤销（焦点在回执内时暂停收起）。' })
           : null,
-        el('div', { className: 'card-actions' }, btns)
+        btns.length ? el('div', { className: 'card-actions' }, btns) : null
       ])
     })
   )
@@ -3260,6 +3384,7 @@ function buildCard(row) {
   const receipt = cardReceipts.get(row.receiptKey)
   const recEl = cardEl.querySelector('.card-receipt')
   if (receipt) {
+    markReceiptVisibleAndSchedule(row.receiptKey, receipt)
     recEl.hidden = false
     recEl.className = `card-receipt ${receipt.tone || 'ok'}`
     if (receipt.opId) recEl.setAttribute('data-receipt-op', receipt.opId)
@@ -3294,7 +3419,7 @@ function buildCard(row) {
         })
       )
     }
-    if (!receipt.partialFailed && receipt.opId && receipt.tone === 'ok') {
+    if (isDismissibleReceipt(receipt)) {
       btns.push(
         el('button', {
           type: 'button',
@@ -3320,7 +3445,7 @@ function buildCard(row) {
 function buildDiagnosticGuide(errCode, diag) {
   const reason = diag && typeof diag.reason === 'string' ? diag.reason : ''
   const ver = (diag && diag.pluginVersion) || '0.3.12'
-  const hashShort = (diag && diag.serverHashShort) || 'a2efd782…27d4af'
+  const hashShort = (diag && diag.serverHashShort) || '0fc3706a…042498'
   const port = (diag && Number.isInteger(diag.port) && diag.port > 0) ? diag.port : 4318
   const healthCmd = `curl -fsS http://127.0.0.1:${port}/api/health`
   const cloneAndRunCmd =

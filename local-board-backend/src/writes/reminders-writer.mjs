@@ -202,6 +202,13 @@ export async function executeReminderWrite(
   if (patch.op === 'update' && !/^x-apple-reminder:\/\/[A-Za-z0-9-]+$/.test(String(patch.id || ''))) {
     throw Object.assign(new Error('提醒 ID 格式无效'), { statusCode: 400, code: 'INVALID_ID' });
   }
+  if (process.env.WORKBOARD_DISABLE_REAL_REMINDERS === '1' && execFn === execFileAsync) {
+    throw Object.assign(new Error('测试隔离模式已禁用真实 Mac 提醒写入（WORKBOARD_DISABLE_REAL_REMINDERS=1）'), {
+      statusCode: 403,
+      code: 'permission_denied',
+      disabledByEnv: true
+    });
+  }
 
   let stdout;
   if (useNativeApp && execFn === execFileAsync) {

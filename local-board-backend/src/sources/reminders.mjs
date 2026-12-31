@@ -353,6 +353,16 @@ export async function requestMacRemindersAuth({
   if (process.platform !== 'darwin' && execFn === execFileAsync) {
     return { ok: false, statusCode: 400, error: '当前非 macOS 环境，无法触发提醒事项授权' };
   }
+  if (process.env.WORKBOARD_DISABLE_REAL_REMINDERS === '1' && execFn === execFileAsync) {
+    return {
+      ok: false,
+      statusCode: 403,
+      code: 'REMINDERS_DISABLED_BY_ENV',
+      authStatus: 0,
+      disabledByEnv: true,
+      error: '测试隔离模式已禁用真实 Mac 提醒原生授权弹窗（WORKBOARD_DISABLE_REAL_REMINDERS=1）'
+    };
+  }
   if (authRequestInflight && execFn === execFileAsync) {
     return authRequestInflight;
   }

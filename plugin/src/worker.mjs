@@ -994,6 +994,23 @@ export function createWorkerRuntime({
           errorMessage: body.error || null
         })
 
+        let freshBoard = null
+        if (body.boardData && typeof body.boardData === 'object') {
+          try {
+            freshBoard = await projectAndStoreBoardData(
+              {
+                ok: true,
+                data: body.boardData,
+                _backendWriteCapabilities: lastBackendWriteCaps,
+                _backendMacHomeCapabilities: lastBackendMacHomeCaps
+              },
+              { signal: effSignal }
+            )
+          } catch {
+            freshBoard = null
+          }
+        }
+
         return {
           ok,
           deduplicated: false,
@@ -1022,6 +1039,7 @@ export function createWorkerRuntime({
           closeoutMeta: body.closeoutMeta || null,
           message: savedOp.message,
           error: ok ? null : savedOp.errorMessage || savedOp.message,
+          ...(freshBoard ? { board: freshBoard } : {}),
           extensions: { closeoutBackfill: { supported: Boolean(lastBackendWriteCaps.supportsCloseoutBackfill), item: 106 } }
         }
       } finally {
@@ -1131,6 +1149,23 @@ export function createWorkerRuntime({
           errorMessage: null
         })
 
+        let freshBoard = null
+        if (body.boardData && typeof body.boardData === 'object') {
+          try {
+            freshBoard = await projectAndStoreBoardData(
+              {
+                ok: true,
+                data: body.boardData,
+                _backendWriteCapabilities: lastBackendWriteCaps,
+                _backendMacHomeCapabilities: lastBackendMacHomeCaps
+              },
+              { signal: effSignal }
+            )
+          } catch {
+            freshBoard = null
+          }
+        }
+
         return {
           ok: true,
           statusCode,
@@ -1144,6 +1179,7 @@ export function createWorkerRuntime({
           canUndo: updated.canUndo,
           canRollback: false,
           retrySide: null,
+          ...(freshBoard ? { board: freshBoard } : {}),
           message: updated.message
         }
       } finally {

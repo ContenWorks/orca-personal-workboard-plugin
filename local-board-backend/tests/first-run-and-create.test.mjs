@@ -20,6 +20,8 @@ import { createConflictService } from '../src/writes/conflict-service.mjs'
 import { createControlledUpdateService } from '../src/writes/controlled-update-service.mjs'
 import { createLocalStateStore } from '../src/writes/store.mjs'
 import { createTaskStatusService } from '../src/writes/task-status-service.mjs'
+import { requestMacRemindersAuth } from '../src/sources/reminders.mjs'
+import { executeReminderWrite } from '../src/writes/reminders-writer.mjs'
 
 const BACKEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -525,5 +527,197 @@ test('HTTP POST /api/tasks/create + taskLocation + sample walkthrough (create ->
     await srv.close()
     fs.rmSync(tmpVault, { recursive: true, force: true })
     fs.rmSync(tmpData, { recursive: true, force: true })
+  }
+})
+
+test('R2 Fix 1 (P2-1): Granting Reminders in System Settings (authStatus 2->3) and refreshing /api/board?refresh=1 syncs the single deferred sample reminder once (concurrent safe)', async () => {
+  const tmpHome = makeTempDir('wb-r2-sysset-')
+  const vaultDir = path.join(tmpHome, 'work', 'WorkboardVault')
+  const env = { ...process.env, HOME: tmpHome, BOARD_VAULT_DIR: vaultDir }
+  const mockRem = createMockReminderStore({ authStatus: 2 }) // Denied -> no native prompt button, user must use System Settings
+
+  try {
+    const boot = await bootstrapFirstRun({
+      sourceDir: BACKEND_ROOT,
+      home: tmpHome,
+      env,
+      reminderProbeFn: mockRem.probeAuthFn,
+      reminderCreateFn: mockRem.writeReminderFn
+    })
+    assert.equal(boot.ok, true)
+    assert.equal(boot.sampleCreated, true)
+    assert.equal(boot.sampleReminderState, 'deferred_unauthorized')
+    assert.equal(mockRem.reminders.length, 0)
+
+    const tasksDir = path.join(vaultDir, 'tasks')
+    const store = createLocalStateStore({ runDir: path.join(tmpHome, 'run') })
+    const readObs = ({ now = new Date() } = {}) =>
+      readObsidianTasks({ tasksDir, reminderMapPath: path.join(tasksDir, 'reminder-map.json'), now })
+    const aggregator = createBoardAggregator({
+      store,
+      identityManager: { getIdentitySummary: async () => ({ mode: 'node', appInstalled: false }) },
+      readObsidianTasks: readObs,
+      readMacReminders: () =>
+        mockRem.state.authStatus === 3
+          ? {
+              status: { state: 'ok', label: '已同步', authStatus: 3, canRequestNativeAuth: false, openCount: mockRem.reminders.length, totalCount: mockRem.reminders.length },
+              reminders: mockRem.reminders.map((r) => ({
+                id: r.id,
+                name: r.title,
+                completed: false,
+                completedDate: null,
+                dueDate: null,
+                body: r.notes || '',
+                owners: ['本人'],
+                projectHint: '示例甲',
+                remindMeDate: null,
+                modificationDate: new Date().toISOString()
+              }))
+            }
+          : {
+              status: { state: 'permission_denied', label: '权限不足', authStatus: 2, canRequestNativeAuth: false, openCount: 0, totalCount: 0 },
+              reminders: []
+            },
+      readOrcaLocal: async ({ now = new Date() } = {}) => ({
+        status: { state: 'offline', label: '离线', updatedAt: now.toISOString() },
+        agentRecords: [],
+        sessions: [],
+        worktreeSessions: [],
+        workspaces: [],
+        macHomeTarget: { available: false, botName: 'mac 助手', hostId: 'local' }
+      }),
+      readOrcaMini: async ({ now = new Date() } = {}) => ({
+        status: { state: 'offline', label: '离线', updatedAt: now.toISOString() },
+        agentRecords: [],
+        sessions: []
+      }),
+      readKnowledgeSummary: () => null,
+      readKnowledgeDetail: () => ({ status: { state: 'offline' }, counts: {} }),
+      readPipelineMirrorSummary: () => null,
+      readPipelineMirrorDocument: () => ({ ok: false, statusCode: 404, error: 'disabled' })
+    })
+
+    const server = createBoardServer({
+      port: 0,
+      host: '127.0.0.1',
+      aggregator,
+      syncDeferredSampleReminderFn: () =>
+        syncDeferredSampleReminder({
+          home: tmpHome,
+          env,
+          reminderProbeFn: mockRem.probeAuthFn,
+          reminderCreateFn: mockRem.writeReminderFn
+        })
+    })
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const port = server.address().port
+    try {
+      // While still denied (authStatus=2), refreshing /api/board does NOT create reminder
+      const before = await httpReq(port, '/api/board?refresh=1')
+      assert.equal(before.status, 200)
+      assert.equal(before.json.data.sources.reminders.state, 'permission_denied')
+      assert.equal(mockRem.reminders.length, 0)
+
+      // User toggles Reminders ON in macOS System Settings -> concurrent /api/board?refresh=1 syncs ONCE!
+      mockRem.state.authStatus = 3
+      const [r1, r2, r3] = await Promise.all([
+        httpReq(port, '/api/board?refresh=1'),
+        httpReq(port, '/api/board?refresh=1'),
+        httpReq(port, '/api/board?refresh=1')
+      ])
+      assert.equal(r1.status, 200)
+      assert.equal(r2.status, 200)
+      assert.equal(r3.status, 200)
+      assert.equal(mockRem.reminders.length, 1)
+      assert.equal(mockRem.state.createCalls, 1)
+      assert.equal(mockRem.reminders[0].title, SAMPLE_REMINDER_TITLE)
+
+      const firstRunRec = JSON.parse(fs.readFileSync(path.join(tmpHome, '.workboard-live', 'first-run.json'), 'utf8'))
+      assert.equal(firstRunRec.sampleReminderState, 'created')
+
+      // Subsequent refresh returns the synced linked reminder and creates ZERO duplicates!
+      const after = await httpReq(port, '/api/board?refresh=1')
+      assert.equal(after.status, 200)
+      assert.equal(after.json.data.sources.reminders.state, 'ok')
+      assert.equal(after.json.data.openTasks[0].reminderLinkState, 'unique')
+      assert.equal(mockRem.reminders.length, 1)
+      assert.equal(mockRem.state.createCalls, 1)
+    } finally {
+      await new Promise((resolve) => server.close(resolve))
+    }
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true })
+  }
+})
+
+test('R2 Fix 2 (P2-2): WORKBOARD_DISABLE_REAL_REMINDERS=1 blocks real executeReminderWrite (create/update) and requestMacRemindersAuth while still allowing injected mock execFn', async () => {
+  const prevDisable = process.env.WORKBOARD_DISABLE_REAL_REMINDERS
+  process.env.WORKBOARD_DISABLE_REAL_REMINDERS = '1'
+  try {
+    // 1. Default real execFn -> executeReminderWrite (create & update) MUST fail-closed without calling osascript!
+    await assert.rejects(
+      () =>
+        executeReminderWrite({
+          listName: 'Workboard Tasks',
+          op: 'create',
+          setName: '测试隔离禁止真实写入'
+        }),
+      (err) => err?.code === 'permission_denied' && err?.disabledByEnv === true && err?.statusCode === 403
+    )
+    await assert.rejects(
+      () =>
+        executeReminderWrite({
+          listName: 'Workboard Tasks',
+          op: 'update',
+          id: 'x-apple-reminder://TEST-BLOCKED-1',
+          setCompleted: true
+        }),
+      (err) => err?.code === 'permission_denied' && err?.disabledByEnv === true && err?.statusCode === 403
+    )
+
+    // 2. Default real execFn -> requestMacRemindersAuth MUST fail-closed without calling osascript / TCC!
+    const authRes = await requestMacRemindersAuth()
+    assert.equal(authRes.ok, false)
+    assert.equal(authRes.statusCode, 403)
+    assert.equal(authRes.code, 'REMINDERS_DISABLED_BY_ENV')
+    assert.equal(authRes.disabledByEnv, true)
+
+    // 3. Adjacent positive case: injected mock execFn STILL executes cleanly in isolated tests!
+    let mockWriteCalled = 0
+    const mockWriteOut = await executeReminderWrite(
+      {
+        listName: 'Workboard Tasks',
+        op: 'create',
+        setName: '示例甲｜注入替身可写'
+      },
+      {
+        execFn: async () => {
+          mockWriteCalled++
+          return {
+            stdout: JSON.stringify({
+              ok: true,
+              op: 'create',
+              reminder: { id: 'x-apple-reminder://MOCK-OK-1', name: '示例甲｜注入替身可写', completed: false, body: '' }
+            })
+          }
+        }
+      }
+    )
+    assert.equal(mockWriteCalled, 1)
+    assert.equal(mockWriteOut.ok, true)
+
+    let mockAuthCalled = 0
+    const mockAuthOut = await requestMacRemindersAuth({
+      execFn: async () => {
+        mockAuthCalled++
+        return { stdout: JSON.stringify({ ok: true, authStatus: 3, alreadyAuthorized: false }) }
+      }
+    })
+    assert.equal(mockAuthCalled, 1)
+    assert.equal(mockAuthOut.ok, true)
+    assert.equal(mockAuthOut.authStatus, 3)
+  } finally {
+    if (prevDisable === undefined) delete process.env.WORKBOARD_DISABLE_REAL_REMINDERS
+    else process.env.WORKBOARD_DISABLE_REAL_REMINDERS = prevDisable
   }
 })

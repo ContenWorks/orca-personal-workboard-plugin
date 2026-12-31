@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import net from 'node:net'
@@ -1244,4 +1245,277 @@ test('Panel one-click bootstrap, pending-reconciliation (unknown_receipt) & fail
       stopPid(pid)
     }
   })
+})
+
+test('R2 Fix 3 (P2-3): Heterogeneous process occupying port on unpaired fresh HOME is rejected BEFORE any disk write (zero side effects), then succeeds once port is freed', async () => {
+  await withTempHome(async (tmpHome) => {
+    const port = await getFreePort()
+    const rogueServer = http.createServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/plain' })
+      res.end('rogue service')
+    })
+    await new Promise((resolve) => rogueServer.listen(port, '127.0.0.1', resolve))
+
+    let execCalled = 0
+    let spawnCalled = 0
+    try {
+      const rejected = await bootstrapAndStartLocalBackend({
+        port,
+        home: tmpHome,
+        platform: 'darwin',
+        pluginRootDir: REPO_ROOT,
+        execFileFn: async () => {
+          execCalled++
+          throw new Error('must never invoke pair.mjs when port is already occupied')
+        },
+        spawnFn: () => {
+          spawnCalled++
+          throw new Error('must never spawn server when port is already occupied')
+        }
+      })
+      assert.equal(rejected.ok, false)
+      assert.equal(rejected.reason, 'port_occupied_other')
+      assert.equal(execCalled, 0)
+      assert.equal(spawnCalled, 0)
+
+      // Strict ZERO filesystem side-effect verification!
+      assert.equal(fs.existsSync(path.join(tmpHome, '.workboard-live')), false, 'Must NOT create ~/.workboard-live')
+      assert.equal(fs.existsSync(path.join(tmpHome, '.workboard-live', 'backend')), false, 'Must NOT stage backend')
+      assert.equal(fs.existsSync(path.join(tmpHome, '.workboard-live', 'pair.json')), false, 'Must NOT create pair.json')
+      assert.equal(fs.existsSync(path.join(tmpHome, '.workboard-live', 'first-run.json')), false, 'Must NOT create first-run.json')
+      assert.equal(fs.existsSync(path.join(tmpHome, 'work', 'WorkboardVault', 'tasks', 'demo-a.md')), false, 'Must NOT create sample task')
+    } finally {
+      await new Promise((resolve) => rogueServer.close(resolve))
+    }
+
+    // Adjacent positive case: once heterogeneous process stops, retrying bootstrap succeeds cleanly!
+    let startedPid = null
+    try {
+      const okRes = await bootstrapAndStartLocalBackend({
+        port,
+        home: tmpHome,
+        platform: 'darwin',
+        pluginRootDir: REPO_ROOT
+      })
+      assert.equal(okRes.ok, true)
+      assert.equal(okRes.sampleCreated, true)
+      startedPid = verifyPinnedBoardIdentity({ port })
+      assert.ok(startedPid > 0)
+      assert.equal(fs.existsSync(path.join(tmpHome, '.workboard-live', 'pair.json')), true)
+      assert.equal(fs.existsSync(path.join(tmpHome, 'work', 'WorkboardVault', 'tasks', 'demo-a.md')), true)
+    } finally {
+      stopPid(startedPid)
+    }
+  })
+})
+
+test('R2 Fix 4 (P2-4) & Fix 5 (P3-5): Mark-done receipt keeps full visible duration even after slow refresh, and Esc/collapse NEVER hides failed/err/warning receipts', async () => {
+  const flush = (ms = 35) => new Promise((r) => setTimeout(r, ms))
+  const dismissCalls = []
+  let taskDone = false
+  const makeBoard = () => ({
+    snapshotRev: taskDone ? 'rev_done_2' : 'rev_open_1',
+    mode: 'bridge',
+    identityMode: 'node',
+    writeCapabilities: {
+      supportedFields: ['setDone', 'appendProgress', 'setWaitingFor', 'setNextAfterCondition', 'setOwner', 'setActionState', 'closeoutBackfill'],
+      supportsControlledUpdate: true,
+      supportsCloseoutBackfill: true,
+      supportsTaskCreate: true,
+      supportsRollback: true,
+      supportsUndo: true
+    },
+    macHomeCapabilities: { supported: true, supportsReadback: true, forbidsSilentFallback: true },
+    macHomeTarget: { available: false, botName: 'mac 助手' },
+    taskLocation: {
+      displayPath: '~/work/WorkboardVault/tasks',
+      vaultName: 'WorkboardVault',
+      remindersListName: 'Workboard Tasks',
+      files: [{ file: 'demo-a.md', project: '示例甲', exists: true }],
+      canOpenDir: true
+    },
+    remindersStatus: { state: 'ok', label: '已同步', authStatus: 3, canRequestNativeAuth: false, listName: 'Workboard Tasks', openCount: 0, totalCount: 0 },
+    // Simulate expired backend activeReceipts after slow refresh (> autoDismissMs)
+    activeReceipts: [],
+    recentWriteOps: taskDone
+      ? [{ opId: 'op_slow_done_1', receiptKey: 'rcpt_slow_1', taskTitle: '慢刷新与错误保护验证任务', project: '示例甲', isMarkDone: true, writeConfirmed: true, status: 'succeeded', partialFailed: false, canUndo: true, undone: false, rolledBack: false, receiptDismissed: false, message: '已完成' }]
+      : [],
+    rows: [
+      {
+        taskKey: taskDone ? 't_slow_2' : 't_slow_1',
+        receiptKey: 'rcpt_slow_1',
+        done: taskDone,
+        completedToday: taskDone,
+        doneGroup: taskDone ? 'today' : '',
+        latestCloseout: null,
+        title: '慢刷新与错误保护验证任务',
+        project: '示例甲',
+        file: 'demo-a.md',
+        lineNumber: 5,
+        updatedAt: '2026-12-31 16:00',
+        owner: 'me',
+        who: '本人',
+        ownerRaw: '本人',
+        due: '无截止日',
+        dueDate: '',
+        scheduledDate: '',
+        doneDate: taskDone ? '2026-12-31' : '',
+        bucket: 'none',
+        blocked: false,
+        blockedReason: '',
+        held: false,
+        holdReasons: [],
+        decision: false,
+        decisionReasons: [],
+        state: taskDone ? '已完成' : '进行中',
+        actionState: 'active',
+        stageNote: '',
+        waiting: '',
+        next: '',
+        explicitWaitingFor: '',
+        explicitNextAfterCondition: '',
+        nextStep: '',
+        latestProgress: '',
+        progressEvidence: [],
+        dedupState: '',
+        reminderDates: null,
+        conflicts: [],
+        dispatchDetail: null,
+        macDispatch: null,
+        group: '',
+        canEdit: true,
+        canEditProgressAndOwner: true,
+        canCloseoutBackfill: true,
+        supportedWriteFields: ['setDone', 'appendProgress', 'closeoutBackfill'],
+        reminderLinkState: 'none',
+        session: null,
+        candidateCount: 0
+      }
+    ],
+    options: [],
+    stale: false,
+    at: '2026-12-31T08:00:00.000Z'
+  })
+
+  let slowNextBoardReadMs = 0
+  let failUndo = true
+  let panel = null
+  try {
+    panel = createInteractivePanelHarness(async (name, input) => {
+      if (name === 'health.capabilities') return { ok: true, version: '0.3.12' }
+      if (name === 'board.read') {
+        if (slowNextBoardReadMs > 0) {
+          const wait = slowNextBoardReadMs
+          slowNextBoardReadMs = 0
+          await flush(wait)
+        }
+        return makeBoard()
+      }
+      if (name === 'task.update.preview') {
+        return {
+          ok: true,
+          confirmToken: 'tcfm_slow_1',
+          idempotencyKey: 'tidem_slow_1',
+          taskTitle: '慢刷新与错误保护验证任务',
+          changes: [{ field: '完成状态', before: '未完成', after: '已完成' }],
+          reminderPlan: '仅写任务页'
+        }
+      }
+      if (name === 'task.update.apply') {
+        taskDone = true
+        // Deliberately omit `board` to exercise slow refresh(true) path where refresh (360ms) > autoDismissMs (260ms)!
+        return {
+          ok: true,
+          statusCode: 200,
+          opId: 'op_slow_done_1',
+          receiptKey: 'rcpt_slow_1',
+          isMarkDone: true,
+          writeConfirmed: true,
+          autoDismissAt: new Date(Date.now() + 260).toISOString(),
+          autoDismissMs: 260,
+          partialFailed: false,
+          canUndo: true,
+          canRollback: false,
+          message: '已完成并回读确认'
+        }
+      }
+      if (name === 'task.update.undo') {
+        if (failUndo) {
+          return {
+            ok: false,
+            statusCode: 500,
+            code: 'TRANSIENT_ERR',
+            canUndo: true,
+            error: '模拟撤销失败（不可因 Esc 或收起误隐藏）'
+          }
+        }
+        taskDone = false
+        return { ok: true, opId: 'op_slow_done_1', canUndo: false, message: '已撤销' }
+      }
+      if (name === 'ops.receipt.dismiss') {
+        dismissCalls.push(input)
+        return { ok: true, opId: input.opId, receiptDismissed: true }
+      }
+      return { ok: true }
+    })
+
+    await flush(50)
+
+    // --- Test R2 Fix 4: Slow refresh (360ms) > autoDismissMs (260ms) MUST NOT eat the visible window! ---
+    slowNextBoardReadMs = 360
+    panel.document.querySelector('.btn-closeout').onclick()
+    await flush(20)
+    panel.document.querySelector('#close-submit').onclick()
+    await flush(420)
+    // Right after slow refresh finishes (360ms elapsed > 260ms!), receipt MUST BE VISIBLE!
+    const recBar = panel.document.querySelector('#recovery-bar')
+    assert.equal(recBar.hidden, false, 'Receipt MUST become visible after slow refresh instead of expiring during refresh')
+
+    // At +130ms AFTER becoming visible (~half of 260ms), receipt MUST STILL be visible!
+    await flush(100)
+    assert.equal(recBar.hidden, false, 'Receipt must keep its full visible countdown from actual visibility')
+
+    // --- Test R2 Fix 5: Failed undo (tone=err, partialFailed=false) in #recovery-bar MUST NOT have 收起 and Esc MUST NOT hide it! ---
+    const undoBtn = recBar.querySelectorAll('button').find((b) => b.textContent === '安全撤销')
+    assert.ok(undoBtn)
+    await undoBtn.onclick()
+    await flush(40)
+    assert.equal(recBar.hidden, false)
+    assert.match(recBar.textContent, /操作失败 · 待处理/)
+    assert.match(recBar.textContent, /模拟撤销失败/)
+    assert.equal(
+      recBar.querySelectorAll('button').some((b) => b.textContent === '收起'),
+      false,
+      'Failed error receipt MUST NOT render a dismiss button'
+    )
+
+    // Pressing Escape while focused inside the failed receipt MUST NOT hide it or call ops.receipt.dismiss!
+    const retryUndoBtn = recBar.querySelectorAll('button').find((b) => b.textContent === '安全撤销')
+    assert.ok(retryUndoBtn)
+    retryUndoBtn.focus()
+    panel.dispatchKeydown('Escape')
+    await flush(320) // Wait well past 260ms too!
+    assert.equal(recBar.hidden, false, 'Escape MUST NOT hide a failed (tone=err) receipt in #recovery-bar')
+    assert.equal(dismissCalls.length, 0, 'Must NEVER call ops.receipt.dismiss on a failed receipt')
+
+    // Adjacent positive case: verify auto-collapse still fires cleanly after visible window when NOT failed
+    failUndo = false
+    await retryUndoBtn.onclick()
+    await flush(40)
+    // Task reopened cleanly; mark done again without error and verify full visible duration -> auto-collapse!
+    slowNextBoardReadMs = 360
+    panel.document.querySelector('.btn-closeout').onclick()
+    await flush(20)
+    panel.document.querySelector('#close-submit').onclick()
+    await flush(410)
+    assert.equal(recBar.hidden, false, 'Second mark-done visible right after slow refresh')
+    await flush(100)
+    assert.equal(recBar.hidden, false, 'Still visible halfway through visible window')
+    await flush(240)
+    assert.equal(recBar.hidden, true, 'Auto-collapsed cleanly after full visible window elapsed')
+    assert.equal(dismissCalls.length, 1)
+    assert.equal(dismissCalls[0].reason, 'auto')
+  } finally {
+    if (panel) panel.cleanup()
+  }
 })

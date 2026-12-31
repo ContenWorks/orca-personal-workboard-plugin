@@ -10,8 +10,8 @@ import { Script } from 'node:vm'
 
 const srcDir = new URL('./src/', import.meta.url)
 const readSrc = (rel) => readFileSync(new URL(rel, srcDir), 'utf8')
-assert.equal(hash(join(boardDir, 'src/server.mjs')), 'a2efd7824d9895c0dfe58eab11e915c5e8fa13a60d88718d046426d4d427d4af')
-assert.equal(hash(join(boardDir, 'pair.mjs')), 'd73496b0f6c7046556bdaba25b286d0414bd3b01b1db9b2deca2cd68bad96241')
+assert.equal(hash(join(boardDir, 'src/server.mjs')), '0fc3706ae113c8cb73933053297a2bac7c0110e5a4381cfd11ebb041b2042498')
+assert.equal(hash(join(boardDir, 'pair.mjs')), '9d11c5854c26ed2995ed0ec31a8b185c54d4a13f39122dc9bb4c16f24b5f27d2')
 const outDir = process.argv[2] || 'workboard-live'
 
 // 1. Validate Panel JS syntax & strict sandbox boundaries
@@ -74,12 +74,12 @@ assert.equal(manifest.contributes.settings, undefined, 'contributes.settings mus
 // Ensure paired PINNED_SERVER_HASH & PINNED_PAIR_HASH match current local-board-backend release artifacts
 assert.match(
   readSrc('lib/board-bridge.mjs'),
-  /PINNED_SERVER_HASH\s*=\s*'a2efd7824d9895c0dfe58eab11e915c5e8fa13a60d88718d046426d4d427d4af'/,
+  /PINNED_SERVER_HASH\s*=\s*'0fc3706ae113c8cb73933053297a2bac7c0110e5a4381cfd11ebb041b2042498'/,
   'PINNED_SERVER_HASH must match current local-board-backend/src/server.mjs SHA-256'
 )
 assert.match(
   readSrc('lib/board-bridge.mjs'),
-  /PINNED_PAIR_HASH\s*=\s*'d73496b0f6c7046556bdaba25b286d0414bd3b01b1db9b2deca2cd68bad96241'/,
+  /PINNED_PAIR_HASH\s*=\s*'9d11c5854c26ed2995ed0ec31a8b185c54d4a13f39122dc9bb4c16f24b5f27d2'/,
   'PINNED_PAIR_HASH must match current local-board-backend/pair.mjs SHA-256'
 )
 
